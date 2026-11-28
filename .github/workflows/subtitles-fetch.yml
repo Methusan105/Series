@@ -19,10 +19,19 @@ on:
         default: "4"
         type: string
       sleep:
-        description: "Seconds between OpenSubtitles calls in one job"
+        description: "Seconds between provider calls in one job"
         required: true
         default: "2"
         type: string
+      provider:
+        description: "Which source to ask, auto tries SubDL then OpenSubtitles"
+        required: true
+        default: auto
+        type: choice
+        options:
+          - auto
+          - subdl
+          - opensubtitles
       branch:
         description: "Branch the subtitles are committed to"
         required: true
@@ -102,15 +111,17 @@ jobs:
 
       - name: Fetch the subtitle
         env:
+          SUBDL_API_KEY: ${{ secrets.SUBDL_API_KEY }}
           OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
           OPENSUBTITLES_USERNAME: ${{ secrets.OPENSUBTITLES_USERNAME }}
           OPENSUBTITLES_PASSWORD: ${{ secrets.OPENSUBTITLES_PASSWORD }}
           ASSET: ${{ matrix.asset }}
           SLEEP: ${{ inputs.sleep }}
           DRY: ${{ inputs.dry_run }}
+          PROVIDER: ${{ inputs.provider }}
         run: |
           set -euo pipefail
-          args=(--asset "$ASSET" --sleep "$SLEEP")
+          args=(--asset "$ASSET" --sleep "$SLEEP" --provider "$PROVIDER")
           [ "$DRY" = "true" ] && args+=(--dry-run)
           python3 .github/scripts/fetch-subs.py "${args[@]}"
 
