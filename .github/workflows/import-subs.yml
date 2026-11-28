@@ -1,0 +1,104 @@
+name: Import subtitles from the inbox
+
+on:
+  push:
+    paths:
+      - "subs-inbox/**"
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Folder to read subtitle files from"
+        required: true
+        default: subs-inbox
+        type: string
+      force:
+        description: "Replace subtitles that already exist"
+        required: true
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: import-subs
+  cancel-in-progress: false
+
+jobs:
+  import:
+    name: Convert and wire
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Make sure ffmpeg is present
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+
+      - name: Import the files
+        env:
+          SOURCE: ${{ inputs.source }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          source="${SOURCE:-subs-inbox}"
+          if [ ! -d "$source" ]; then
+            echo "no folder at $source, nothing to import"
+            echo "no folder at $source" > "$RUNNER_TEMP/import.log"
+            exit 0
+          fi
+          if ! find "$source" -type f \( -iname '*.srt' -o -iname '*.ass' -o -iname '*.ssa' -o -iname '*.vtt' -o -iname '*.zip' \) -print -quit | grep -q .; then
+            echo "inbox is empty, nothing to import"
+            echo "nothing to import" > "$RUNNER_TEMP/import.log"
+            exit 0
+          fi
+          args=(--source "$source" --root .)
+          [ "$FORCE" = "true" ] && args+=(--force)
+          python3 .github/scripts/import-subs.py "${args[@]}" | tee "$RUNNER_TEMP/import.log"
+          # The imported files have been converted into Subs/, so the originals
+          # leave the inbox; otherwise the push that commits them toggles this
+          # workflow again and it fights itself.
+          find "$source" -type f ! -name README.md -delete
+
+      - name: Commit the result
+        env:
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing to import"
+            exit 0
+          fi
+          git commit -m "Import subtitles from $(echo "${{ inputs.source }}" | sed 's|/.*||;s|^$|subs-inbox|')"
+          for attempt in 1 2 3 4 5; do
+            if git push origin "HEAD:$BRANCH"; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
+            git pull --rebase origin "$BRANCH"
+          done
+          exit 1
+
+      - name: Summarise
+        if: always()
+        run: |
+          {
+            echo "### Subtitle import"
+            echo ""
+            echo '```'
+            tail -n 20 "$RUNNER_TEMP/import.log" 2>/dev/null || echo "no log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
