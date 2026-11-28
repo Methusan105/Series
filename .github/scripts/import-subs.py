@@ -180,7 +180,9 @@ def main() -> int:
     print(f"imported: {written}, already present: {skipped}, unmatched: {len(unmatched)}")
     for line in unmatched:
         print(f"  unmatched: {line}")
-    return 0 if written or skipped else 1
+    if unmatched and not (written or skipped):
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

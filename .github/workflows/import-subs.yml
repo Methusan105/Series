@@ -55,6 +55,11 @@ jobs:
             echo "::error::no folder at $source"
             exit 1
           fi
+          if ! find "$source" -type f \( -iname '*.srt' -o -iname '*.ass' -o -iname '*.ssa' -o -iname '*.vtt' -o -iname '*.zip' \) -print -quit | grep -q .; then
+            echo "inbox is empty, nothing to import"
+            echo "nothing to import" > import.log
+            exit 0
+          fi
           args=(--source "$source" --root .)
           [ "$FORCE" = "true" ] && args+=(--force)
           python3 .github/scripts/import-subs.py "${args[@]}" | tee import.log
