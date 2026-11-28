@@ -53,8 +53,9 @@ jobs:
           set -euo pipefail
           source="${SOURCE:-subs-inbox}"
           if [ ! -d "$source" ]; then
-            echo "::error::no folder at $source"
-            exit 1
+            echo "no folder at $source, nothing to import"
+            echo "no folder at $source" > "$RUNNER_TEMP/import.log"
+            exit 0
           fi
           if ! find "$source" -type f \( -iname '*.srt' -o -iname '*.ass' -o -iname '*.ssa' -o -iname '*.vtt' -o -iname '*.zip' \) -print -quit | grep -q .; then
             echo "inbox is empty, nothing to import"
