@@ -29,6 +29,14 @@ on:
           - medium.en
           - distil-large-v3
           - large-v3
+      task:
+        description: "transcribe keeps the spoken language; translate always writes English (needed for non-English audio)"
+        required: true
+        default: transcribe
+        type: choice
+        options:
+          - transcribe
+          - translate
       mode:
         description: "align = fix existing timing, replace = rewrite text from audio, missing = only build subs that do not exist"
         required: true
@@ -75,10 +83,15 @@ jobs:
           FILTER: ${{ inputs.filter }}
         run: |
           set -euo pipefail
+          if [ "$TAG" = "all" ]; then
+            mapfile -t tags < <(gh release list --repo "$REPO" --limit 200 --json tagName --jq '.[].tagName')
+          else
+            tags=("$TAG")
+          fi
           mapfile -t names < <(
-            gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' \
-              | grep -Ei '\.(mp4|mkv|mov|avi|webm)$' \
-              | sort
+            for tag in "${tags[@]}"; do
+              gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[].name' 2>/dev/null || true
+            done | grep -Ei '\.(mp4|mkv|mov|avi|webm)$' | sort -u
           )
           selected=()
           for name in "${names[@]}"; do
@@ -195,12 +208,14 @@ jobs:
           ASSET: ${{ matrix.asset }}
           MODEL: ${{ inputs.model }}
           MODE: ${{ inputs.mode }}
+          TASK: ${{ inputs.task }}
         run: |
           python .github/scripts/subsync.py \
             --asset "$ASSET" \
             --audio audio.wav \
             --model "$MODEL" \
             --mode "$MODE" \
+            --task "$TASK" \
             --stage out \
             --report report.json \
             --repo-root .
@@ -236,13 +251,17 @@ jobs:
           fi
           target=$(find out -name '*.vtt' -printf '%P\n' | head -n 1)
           echo "Committing $target to $BRANCH"
+          # The downloaded video and the extracted wav sit in the tree; stage the
+          # subtitle and the pages it wires into by name so neither is committed.
+          rm -rf /tmp/stage && mkdir -p /tmp/stage && cp -a out/. /tmp/stage/
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for attempt in 1 2 3 4 5 6 7 8; do
             git fetch -q origin "$BRANCH"
             git reset -q --hard "origin/$BRANCH"
-            cp -a out/. .
-            git add -- "$target"
+            cp -a /tmp/stage/. .
+            python3 .github/scripts/wire-tracks.py --root .
+            git add -- "$target" '*/S*/*.html'
             if ! git commit -q -m "fix(subs): sync subtitle timing for $(basename "$target" .vtt)"; then
               echo "No change after rebasing onto $BRANCH."
               exit 0

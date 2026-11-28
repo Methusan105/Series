@@ -211,7 +211,7 @@ def read_wav(path: str):
 
 
 def load_words(audio: str, model_name: str, device: str, compute_type: str,
-               language: str | None, beam_size: int) -> list[dict]:
+               language: str | None, beam_size: int, task: str = "transcribe") -> list[dict]:
     """Return recognized words with timings from faster-whisper."""
     from faster_whisper import WhisperModel
 
@@ -239,6 +239,7 @@ def load_words(audio: str, model_name: str, device: str, compute_type: str,
     segments, _info = model.transcribe(
         source,
         language=language or None,
+        task=task,
         beam_size=beam_size,
         vad_filter=True,
         vad_parameters={"min_silence_duration_ms": 500},
@@ -631,6 +632,8 @@ def main() -> int:
     parser.add_argument("--compute-type", default="int8")
     parser.add_argument("--language", default="en", help="language code, or 'auto'")
     parser.add_argument("--beam-size", type=int, default=5)
+    parser.add_argument("--task", default="transcribe", choices=["transcribe", "translate"],
+                        help="translate writes English whatever the audio language is")
     parser.add_argument("--mode", default="align", choices=["align", "replace", "missing"],
                         help="align: keep existing text and fix timing; replace: rewrite from "
                              "transcript; missing: only create subtitles that do not exist yet")
@@ -668,9 +671,9 @@ def main() -> int:
         words = json.loads(Path(args.words_json).read_text())
     else:
         print(f"transcribing with {args.model} ...", flush=True)
-        language = None if args.language == "auto" else args.language
+        language = None if args.task == "translate" or args.language == "auto" else args.language
         words = load_words(args.audio, args.model, args.device, args.compute_type,
-                           language, args.beam_size)
+                           language, args.beam_size, args.task)
         if args.words_json:
             Path(args.words_json).write_text(json.dumps(words))
     if not words:
