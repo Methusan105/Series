@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
 """Bring your own subtitles into the site.
 
-Point this at a folder of subtitle files — or a zip of them — and it matches each
-one to an episode page by the `S01E04` in its name, converts it to WebVTT and
-writes it where the site expects it. Whatever it cannot match it prints, so a
-misnamed file is visible instead of silently dropped. Run `wire-tracks.py`
-afterwards (this does it for you unless you pass --no-wire) to point the pages at
-the new files.
+Point this at a folder of subtitle files — or a zip of them — and it works out
+which show, season and episode each one belongs to, converts it to WebVTT and
+writes it where the site expects it, then wires the page. Whatever it cannot
+place is printed by name, so a misnamed file is visible instead of dropped.
 
-.accepted formats: .srt, .ass, .ssa, .vtt, plus .zip archives of those.
+Accepted: .srt, .ass, .ssa, .vtt, plus .zip archives of those.
+
+How a file is placed, in order:
+
+1. `S01E04` or `1x04` in the file name gives season and episode, and the text
+   before it names the show (`Lucifer.S01E02.srt`).
+2. A bare episode (`E04.srt`, `04.srt`) takes its show from the folder it sits
+   in (`subs-inbox/Lucifer/E04.srt`), and its season from that folder if it is
+   named `S02`, else from the show's only season when the show has just one.
+3. If the name gives no show, or names one the site doesn't have, the enclosing
+   folder is used instead, so `subs-inbox/The Boys/S02E04.srt` works too.
 """
 
 from __future__ import annotations
@@ -21,8 +29,11 @@ import sys
 import tempfile
 import zipfile
 
-EPISODE_RE = re.compile(r"S(?P<season>\d{1,2})[. _-]?E(?P<episode>\d{1,3})", re.I)
-ALT_RE = re.compile(r"(?<!\d)(?P<season>\d{1,2})x(?P<episode>\d{1,3})(?!\d)", re.I)
+SEASON_EPISODE_RE = re.compile(r"S(?P<season>\d{1,2})[. _-]?E(?P<episode>\d{1,3})", re.I)
+CROSS_RE = re.compile(r"(?<!\d)(?P<season>\d{1,2})x(?P<episode>\d{1,3})(?!\d)", re.I)
+BARE_EPISODE_RE = re.compile(r"(?:^|[^A-Za-z0-9])(?:E|EP|Episode)[. _-]?(?P<episode>\d{1,3})$", re.I)
+NUMBER_RE = re.compile(r"^(?P<episode>\d{1,3})$")
+SEASON_DIR_RE = re.compile(r"^S(?P<season>\d{1,2})$", re.I)
 TIMING_RE = re.compile(
     r"^\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*"
     r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})(.*)$"
@@ -34,34 +45,89 @@ def normalize(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.lower())
 
 
-def find_show_dir(root: str, show: str) -> str | None:
-    wanted = normalize(show)
-    if not wanted:
-        return None
-    candidates = [
+def list_shows(root: str) -> list[str]:
+    return [
         name
         for name in os.listdir(root)
         if os.path.isdir(os.path.join(root, name)) and not name.startswith(".")
     ]
-    for name in candidates:
+
+
+def match_show(root: str, hint: str) -> str | None:
+    wanted = normalize(hint)
+    if not wanted:
+        return None
+    shows = list_shows(root)
+    for name in shows:
         if normalize(name) == wanted:
             return name
-    for name in candidates:
+    for name in shows:
         other = normalize(name)
         if other and (other in wanted or wanted in other):
             return name
     return None
 
 
-def split_name(path: str) -> tuple[str, int, int] | None:
+def seasons_of(root: str, show: str) -> list[str]:
+    return sorted(
+        name
+        for name in os.listdir(os.path.join(root, show))
+        if SEASON_DIR_RE.match(name) and os.path.isdir(os.path.join(root, show, name))
+    )
+
+
+def probe(path: str) -> tuple[list[str], int | None, int | None]:
+    """Return (show hints, season hint, episode) for one subtitle file."""
     stem = os.path.splitext(os.path.basename(path))[0]
-    match = EPISODE_RE.search(stem) or ALT_RE.search(stem)
-    if not match:
+    hints: list[str] = []
+    match = SEASON_EPISODE_RE.search(stem) or CROSS_RE.search(stem)
+    if match:
+        prefix = stem[: match.start()].strip(" ._-[]()")
+        if prefix:
+            hints.append(prefix)
+        season: int | None = int(match.group("season"))
+        episode: int | None = int(match.group("episode"))
+    else:
+        bare = BARE_EPISODE_RE.search(stem) or NUMBER_RE.match(stem)
+        season = None
+        episode = int(bare.group("episode")) if bare else None
+
+    # Folders name the show too: subs-inbox/Lucifer/S02/x.srt, and the parent of
+    # the file itself for a bare episode.
+    directory = os.path.dirname(os.path.abspath(path))
+    for folder in (os.path.basename(directory), os.path.basename(os.path.dirname(directory))):
+        if not folder:
+            continue
+        season_match = SEASON_DIR_RE.match(folder)
+        if season_match and season is None:
+            season = int(season_match.group("season"))
+            continue
+        hints.append(folder)
+    return hints, season, episode
+
+
+def place(root: str, path: str) -> tuple[str, str, str] | None:
+    """Work out (show folder, season folder, page path) for one subtitle file."""
+    hints, season, episode = probe(path)
+    if episode is None:
         return None
-    show = stem[: match.start()].strip(" ._-[]()")
+    show = None
+    for hint in hints:
+        show = match_show(root, hint)
+        if show:
+            break
     if not show:
         return None
-    return show, int(match.group("season")), int(match.group("episode"))
+
+    seasons = seasons_of(root, show)
+    if season is not None:
+        name = f"S{season:02d}"
+        if name in seasons:
+            return show, name, os.path.join(root, show, name, f"{episode}.html")
+        return None
+    if len(seasons) == 1:
+        return show, seasons[0], os.path.join(root, show, seasons[0], f"{episode}.html")
+    return None
 
 
 def srt_to_vtt(text: str) -> str:
@@ -109,9 +175,7 @@ def expand(sources: list[str]) -> list[str]:
             paths = [source]
         else:
             paths = [
-                os.path.join(base, name)
-                for base, _, names in os.walk(source)
-                for name in names
+                os.path.join(base, name) for base, _, names in os.walk(source) for name in names
             ]
         for path in paths:
             if path.lower().endswith(".zip"):
@@ -141,23 +205,26 @@ def main() -> int:
     written = skipped = 0
     unmatched: list[str] = []
     for path in sorted(expand(args.source)):
-        parsed = split_name(path)
-        if not parsed:
-            unmatched.append(f"{os.path.basename(path)} (no S01E04 in the name)")
+        name = os.path.basename(path)
+        target_place = place(args.root, path)
+        if not target_place:
+            hints, season, episode = probe(path)
+            detail = (
+                f"tried show folders {'/'.join(hints) or '(none in the name)'}"
+                f", season {season if season is not None else 'unknown'}"
+                f", episode {episode if episode is not None else 'unknown'}"
+            )
+            unmatched.append(f"{name} ({detail})")
             continue
-        show, season, episode = parsed
-        show_dir = find_show_dir(args.root, show)
-        if not show_dir:
-            unmatched.append(f"{os.path.basename(path)} (no show folder for {show!r})")
-            continue
-        season_dir = os.path.join(args.root, show_dir, f"S{season:02d}")
-        page = os.path.join(season_dir, f"{episode}.html")
+        show, season_dir, page = target_place
+        episode = int(os.path.splitext(os.path.basename(page))[0])
         if not os.path.exists(page):
-            unmatched.append(f"{os.path.basename(path)} ({show_dir} has no episode {episode})")
+            unmatched.append(f"{name} ({show} has no episode page {season_dir}/{episode}.html)")
             continue
-        stem = f"{show_dir.replace(' ', '.')}.S{season:02d}E{episode:02d}"
-        target = os.path.join(season_dir, "Subs", stem + ".vtt")
+        stem = f"{show.replace(' ', '.')}.{season_dir}E{episode:02d}"
+        target = os.path.join(args.root, show, season_dir, "Subs", stem + ".vtt")
         if os.path.exists(target) and not args.force:
+            print(f"skip: {os.path.relpath(target, args.root)} already exists")
             skipped += 1
             continue
         body = read_subtitle(path)
@@ -168,12 +235,17 @@ def main() -> int:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         with open(target, "w", encoding="utf-8") as handle:
             handle.write(body)
-        print(f"wrote {os.path.relpath(target, args.root)}")
+        print(f"{name} -> {os.path.relpath(target, args.root)}")
         written += 1
 
     if not args.no_wire and not args.dry_run:
         subprocess.run(
-            [sys.executable, os.path.join(os.path.dirname(__file__), "wire-tracks.py"), "--root", args.root],
+            [
+                sys.executable,
+                os.path.join(os.path.dirname(__file__), "wire-tracks.py"),
+                "--root",
+                args.root,
+            ],
             check=True,
         )
 
