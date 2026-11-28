@@ -251,14 +251,17 @@ jobs:
           fi
           target=$(find out -name '*.vtt' -printf '%P\n' | head -n 1)
           echo "Committing $target to $BRANCH"
+          # The downloaded video and the extracted wav sit in the tree; stage the
+          # subtitle and the pages it wires into by name so neither is committed.
+          rm -rf /tmp/stage && mkdir -p /tmp/stage && cp -a out/. /tmp/stage/
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for attempt in 1 2 3 4 5 6 7 8; do
             git fetch -q origin "$BRANCH"
             git reset -q --hard "origin/$BRANCH"
-            cp -a out/. .
+            cp -a /tmp/stage/. .
             python3 .github/scripts/wire-tracks.py --root .
-            git add -A
+            git add -- "$target" '*/S*/*.html'
             if ! git commit -q -m "fix(subs): sync subtitle timing for $(basename "$target" .vtt)"; then
               echo "No change after rebasing onto $BRANCH."
               exit 0
