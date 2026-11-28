@@ -171,7 +171,7 @@ def main() -> int:
         print(f"wrote {os.path.relpath(target, args.root)}")
         written += 1
 
-    if not args.no_wire and not args.dry_run and written:
+    if not args.no_wire and not args.dry_run:
         subprocess.run(
             [sys.executable, os.path.join(os.path.dirname(__file__), "wire-tracks.py"), "--root", args.root],
             check=True,
