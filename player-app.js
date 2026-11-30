@@ -38,6 +38,7 @@
       if (event.key === "ArrowDown") { volumeDown(); }
       if (event.key === "n" || event.key === "N") { stepEpisode(1); }
       if (event.key === "p" || event.key === "P") { stepEpisode(-1); }
+      if (event.key === "r" || event.key === "R") { reloadSource(); }
     });
     // n and p walk the season this page belongs to. The page carries a link for
     // the next episode, so follow it and keep its own clear-progress behaviour;
@@ -56,6 +57,12 @@
       var previous = parseInt(match[2], 10) - 1;
       if (previous < 1) return;
       window.location.href = match[1] + previous + '.html';
+    }
+    function reloadSource() {
+      if (typeof window.refreshVideo === "function") { window.refreshVideo(); return; }
+      video.load();
+      var resumed = video.play();
+      if (resumed && resumed.catch) resumed.catch(function () {});
     }
     function togglePause() { if (player.paused()) player.play(); else player.pause(); }
     function fullscr() { if (player.isFullscreen()) player.exitFullscreen(); else player.requestFullscreen(); }
