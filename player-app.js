@@ -252,6 +252,16 @@
       var pad = function (n) { return (n < 10 ? '0' : '') + n; };
       return h ? h + ':' + pad(m) + ':' + pad(s) : m + ':' + pad(s);
     }
+
+    // Reloading the source takes a few seconds, so it is offered as a button as
+    // well as being used automatically when a source dies.
+    window.refreshVideo = function () {
+      var savedPos = video.currentTime || lastKnownProgress || 0;
+      persistPosition(savedPos);
+      recovering = false;
+      recoveryAttempts = 0;
+      refreshAndRestore(savedPos);
+    };
   });
 
     function downloadVideo() {
@@ -272,6 +282,41 @@
      a.click();
      document.body.removeChild(a);
     }
+
+  // The footer is written into every page by hand, so the button lives here
+  // instead of being duplicated two thousand times.
+  (function addRefreshButton() {
+    function insert() {
+      var download = document.querySelector('.player-footer .preload-btn');
+      if (!download || document.getElementById('refresh-video')) return;
+      var button = document.createElement('button');
+      button.id = 'refresh-video';
+      button.type = 'button';
+      button.className = 'refresh-btn';
+      button.textContent = 'Refresh Video';
+      button.addEventListener('click', function () {
+        button.disabled = true;
+        button.textContent = 'Refreshing\u2026';
+        if (typeof window.refreshVideo === 'function') {
+          window.refreshVideo();
+        } else {
+          video.load();
+          var resume = video.play();
+          if (resume && resume.catch) resume.catch(function () {});
+        }
+        setTimeout(function () {
+          button.disabled = false;
+          button.textContent = 'Refresh Video';
+        }, 6000);
+      });
+      download.insertAdjacentElement('afterend', button);
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', insert);
+    } else {
+      insert();
+    }
+  })();
 
   // Playback.js looks for window.player, and the footer calls downloadVideo().
   window.player = player;

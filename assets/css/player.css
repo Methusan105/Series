@@ -108,6 +108,10 @@ video#my-video{
   box-shadow:0 6px 20px rgba(0,0,0,0.4);cursor:pointer;font-size:14px;color:#e5e5e5;
 }
 @media(max-width:640px){.sign-out-btn--floating{right:12px;bottom:12px;}}
+.refresh-btn{
+  padding:9px 16px;background:transparent;color:var(--text);border:1px solid var(--glass-border);border-radius:8px;cursor:pointer;font-size:13px;font-weight:600;transition:all 0.2s}
+.refresh-btn:hover:not(:disabled){color:#fff;border-color:#fff;background:rgba(255,255,255,0.07)}
+.refresh-btn:disabled{cursor:progress;opacity:0.7}
 .preload-btn{
   padding:9px 16px;background:linear-gradient(135deg,#007bff,#0056b3);color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:13px;font-weight:800;transition:all 0.2s;box-shadow:0 0 24px rgba(0,123,255,0.4)}
 .preload-btn:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,123,255,0.55)}
@@ -132,12 +136,13 @@ video#my-video{
     grid-column:1/-1;display:flex;align-items:center;justify-content:center;
     box-sizing:border-box;height:46px;min-height:0;padding:0 16px;font-size:15px;border-radius:10px;
   }
-  .clear-btn,.preload-btn,.sign-out-btn{
+  .clear-btn,.preload-btn,.refresh-btn,.sign-out-btn{
     display:flex;align-items:center;justify-content:center;
     box-sizing:border-box;width:auto;height:42px;min-height:0;margin:0;padding:0 6px;
     border-radius:10px;font-size:12px;line-height:1.15;text-align:center;
   }
   .preload-btn{background:#0b63ce;box-shadow:none;font-weight:700}
+  .refresh-btn{font-weight:700}
   .preload-btn:hover:not(:disabled){transform:none;box-shadow:none}
   .hint{display:none}
 }
