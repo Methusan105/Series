@@ -55,13 +55,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
+import org.videolan.libvlc.LibVLC
+import org.videolan.libvlc.Media
+import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.util.VLCVideoLayout
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -427,34 +424,38 @@ private fun WatchScreen(
     var problem by remember { mutableStateOf<String?>(null) }
     var position by remember { mutableStateOf(0f) }
     var total by remember { mutableStateOf(0f) }
+    var playing by remember { mutableStateOf(false) }
 
+    val libVlc = remember {
+        LibVLC(context, arrayListOf("--no-drop-late-frames", "--no-skip-frames", "--audio-time-stretch"))
+    }
     val player = remember {
-        ExoPlayer.Builder(context).build().apply {
-            setHandleAudioBecomingNoisy(true)
-            addListener(object : Player.Listener {
-                override fun onPlayerError(error: PlaybackException) {
-                    problem = describe(error)
-                    Log.e("Series", "playback failed", error)
-                }
-
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    if (!isPlaying) {
-                        onSaved(currentPosition / 1000f, duration.coerceAtLeast(0L) / 1000f)
+        MediaPlayer(libVlc).apply {
+            setEventListener { event ->
+                when (event.type) {
+                    MediaPlayer.Event.Playing -> playing = true
+                    MediaPlayer.Event.EncounteredError -> problem = "libVLC could not decode this file."
+                    MediaPlayer.Event.EndReached -> {
+                        playing = false
+                        onSaved(length / 1000f, length / 1000f)
+                        onFinished()
                     }
                 }
-            })
+            }
         }
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            onSaved(player.currentPosition / 1000f, player.duration.coerceAtLeast(0L) / 1000f)
+            onSaved(player.time / 1000f, player.length / 1000f.coerceAtLeast(0L))
             onFinished()
+            player.stop()
             player.release()
+            libVlc.release()
         }
     }
 
-    LaunchedEffect(player) {
+    LaunchedEffect(Unit) {
         val saved = Progress.secondsFor(context, episode.page) ?: 0f
         val uri = local?.let { Uri.fromFile(it) }
             ?: episode.sources.firstOrNull()?.let { Uri.parse(it) }
@@ -463,39 +464,31 @@ private fun WatchScreen(
             return@LaunchedEffect
         }
 
-        // Pull the subtitle down first: a VTT that is missing used to be able to
-        // take the episode with it, because it is attached to the same item.
-        val subtitle = episode.subtitle?.let { fetchSubtitle(context, it, episode.episode) }
-        val configuration = subtitle?.let {
-            MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(it))
-                .setMimeType(MimeTypes.TEXT_VTT)
-                .setLanguage("en")
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
+        val media = Media(libVlc, uri).apply {
+            // Hardware first — it saves the battery when the phone has a decoder —
+            // and libVLC falls back to its own software decoder when it does not.
+            setHWDecoderEnabled(true, false)
+            if (saved > 1f) addOption(":start-time=${saved.toInt()}")
+            episode.subtitle?.let { addOption(":sub-file=$it") }
+            addOption(":network-caching=3000")
         }
-        val item = MediaItem.Builder().setUri(uri).apply {
-            if (configuration != null) setSubtitleConfigurations(listOf(configuration))
-        }.build()
-
-        player.setMediaItem(item, (saved * 1000).toLong())
-        player.prepare()
-        player.playWhenReady = true
+        player.media = media
+        media.release()
+        player.play()
     }
 
-    LaunchedEffect(player) {
+    LaunchedEffect(Unit) {
         while (true) {
             delay(1000)
-            position = player.currentPosition / 1000f
-            total = player.duration.coerceAtLeast(0L) / 1000f
+            position = player.time / 1000f
+            total = player.length / 1000f
         }
     }
 
-    LaunchedEffect(player) {
+    LaunchedEffect(Unit) {
         while (true) {
             delay(10000)
-            if (player.isPlaying) {
-                onSaved(player.currentPosition / 1000f, player.duration.coerceAtLeast(0L) / 1000f)
-            }
+            if (playing) onSaved(player.time / 1000f, player.length / 1000f)
         }
     }
 
@@ -503,10 +496,8 @@ private fun WatchScreen(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
                 factory = { viewContext ->
-                    PlayerView(viewContext).apply {
-                        this.player = player
-                        useController = true
-                        setShowSubtitleButton(true)
+                    VLCVideoLayout(viewContext).also { layout ->
+                        player.attachViews(layout, null, false, false)
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -525,8 +516,7 @@ private fun WatchScreen(
                     Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Button(onClick = {
                             problem = null
-                            player.prepare()
-                            player.playWhenReady = true
+                            player.play()
                         }) { Text("Try again") }
                         Button(onClick = {
                             runCatching { openExternally(context, local, episode) }
@@ -544,19 +534,13 @@ private fun WatchScreen(
         ) {
             TextButton(onClick = { onPrev?.invoke() }, enabled = onPrev != null) { Text("Prev") }
             TextButton(onClick = { onNext?.invoke() }, enabled = onNext != null) { Text("Next") }
-            TextButton(onClick = {
-                problem = null
-                val at = player.currentPosition
-                player.seekTo(at)
-                player.prepare()
-                player.playWhenReady = true
-            }) { Text("Refresh") }
+            TextButton(onClick = { player.time = 0L; player.play() }) { Text("Restart") }
             Text(
                 clockOf(position) + " / " + clockOf(total),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = { onBack() }) { Text("Episodes") }
+            TextButton(onClick = onBack) { Text("Episodes") }
         }
     }
 }
@@ -692,17 +676,6 @@ private fun openExternally(context: Context, local: File?, episode: Episode) {
         .onFailure { error("no player on this phone will open it — VLC is the one that decodes HEVC") }
 }
 
-private fun describe(error: PlaybackException): String = buildString {
-    append(error.errorCodeName)
-    error.message?.let { append(" — ").append(it) }
-    var cause = error.cause
-    var depth = 0
-    while (cause != null && depth < 3) {
-        append("\n").append(cause.javaClass.simpleName).append(": ").append(cause.message ?: "")
-        cause = cause.cause
-        depth += 1
-    }
-}
 
 /** Pull the VTT to cache once, so a subtitle that 404s cannot kill playback. */
 private suspend fun fetchSubtitle(context: Context, url: String, episode: Int): File? =
