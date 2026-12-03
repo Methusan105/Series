@@ -142,7 +142,7 @@ class MainActivity : ComponentActivity() {
             return false
         }
         return runCatching {
-            val vlc = LibVLC(this, arrayListOf("--no-drop-late-frames", "--no-skip-frames", "--audio-time-stretch"))
+            val vlc = LibVLC(this, arrayListOf("--audio-time-stretch", "--drop-late-frames", "--skip-frames"))
             val player = MediaPlayer(vlc)
             player.setEventListener { event ->
                 when (event.type) {
@@ -211,7 +211,9 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun setRect(left: Int, top: Int, width: Int, height: Int) {
+            if (left == rect[0] && top == rect[1] && width == rect[2] && height == rect[3]) return
             runOnUiThread {
+                if (left == rect[0] && top == rect[1] && width == rect[2] && height == rect[3]) return@runOnUiThread
                 rect = intArrayOf(left, top, width, height)
                 place(left, top, width, height)
             }
@@ -316,7 +318,7 @@ class MainActivity : ComponentActivity() {
         val media = Media(libVlc ?: return, target).apply {
             setHWDecoderEnabled(!software, false)
             if (software) addOption(":avcodec-hw=none")
-            addOption(":network-caching=3000")
+            addOption(":network-caching=1500")
             if (job.startMs > 1000) addOption(":start-time=${job.startMs / 1000}")
             if (job.subtitle.isNotEmpty()) {
                 addOption(":sub-file=${job.subtitle}")
