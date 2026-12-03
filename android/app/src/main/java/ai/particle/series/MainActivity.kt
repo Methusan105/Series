@@ -126,6 +126,18 @@ class MainActivity : ComponentActivity() {
         container.addView(web, android.widget.FrameLayout.LayoutParams(-1, -1))
         setContentView(container)
 
+        // Extras drive the same paths the pages drive, for the times there is no
+        // hand on the screen — a download to fetch, or the offline list to open.
+        runCatching {
+            intent?.getStringExtra("download")?.takeIf { it.startsWith("http") }?.let { url ->
+                pageTitle = intent.getStringExtra("title") ?: ""
+                pageSubtitle = intent.getStringExtra("subtitle") ?: ""
+                note("asked to download " + nameOf(url))
+                startDownload(url, "video/mp4")
+            }
+            if (intent?.getBooleanExtra("downloads", false) == true) showDownloads("")
+        }.onFailure { note("the extras did not parse: ${it.message}") }
+
         web.loadUrl(SITE)
     }
 
@@ -146,7 +158,9 @@ class MainActivity : ComponentActivity() {
             val player = MediaPlayer(vlc)
             player.setEventListener { event ->
                 when (event.type) {
-                    MediaPlayer.Event.Playing -> note("playing")
+                    MediaPlayer.Event.Playing -> note(
+                        "playing" + (mediaPlayer?.spuCount?.let { ", $it subtitle track(s)" } ?: "")
+                    )
                     MediaPlayer.Event.EndReached -> note("reached the end")
                     MediaPlayer.Event.EncounteredError -> {
                         if (!onSoftwareDecoder) {
