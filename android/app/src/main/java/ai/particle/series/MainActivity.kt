@@ -1,6 +1,7 @@
 package ai.particle.series
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
@@ -499,6 +500,10 @@ private fun WatchScreen(
                             player.prepare()
                             player.playWhenReady = true
                         }) { Text("Try again") }
+                        Button(onClick = {
+                            runCatching { openExternally(context, local, episode) }
+                                .onFailure { problem = it.message }
+                        }) { Text("Play in VLC") }
                         TextButton(onClick = onBack) { Text("Back") }
                     }
                 }
@@ -636,6 +641,20 @@ private fun SettingsScreen(
             modifier = Modifier.padding(top = 24.dp),
         )
     }
+}
+
+/** Hand the episode to a player that decodes 10-bit HEVC when this phone cannot. */
+private fun openExternally(context: Context, local: File?, episode: Episode) {
+    val source = local?.let {
+        FileProvider.getUriForFile(context, context.packageName + ".files", it)
+    } ?: episode.sources.firstOrNull()?.let { Uri.parse(it) }
+        ?: error("this episode has no source")
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(source, "video/mp4")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    runCatching { context.startActivity(intent) }
+        .onFailure { error("no player on this phone will open it — VLC is the one that decodes HEVC") }
 }
 
 private fun describe(error: PlaybackException): String = buildString {
