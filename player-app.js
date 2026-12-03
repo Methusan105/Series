@@ -39,6 +39,7 @@
       if (event.key === "n" || event.key === "N") { stepEpisode(1); }
       if (event.key === "p" || event.key === "P") { stepEpisode(-1); }
       if (event.key === "r" || event.key === "R") { reloadSource(); }
+      if (event.key === "v" || event.key === "V") { toggleProgress(); }
     });
     // n and p walk the season this page belongs to. The page carries a link for
     // the next episode, so follow it and keep its own clear-progress behaviour;
@@ -69,6 +70,61 @@
     function seekForward() { player.currentTime(player.currentTime() + 5); }
     function seekBackward() { player.currentTime(player.currentTime() - 5); }
     function toggleMute() { player.muted(!player.muted()); }
+
+    // Arriving from a link is not a gesture, so a browser will refuse sound.
+    // Ask for unmuted playback first, then fall back to muted rather than leave
+    // a still frame on screen, and say why it is quiet.
+    function autoplayFromHere() {
+      if (!video.paused || recovering) return;
+      var started = video.play();
+      if (!started || !started.catch) return;
+      started.catch(function () {
+        if (video.muted) return;
+        video.muted(true);
+        var retry = video.play();
+        if (retry && retry.catch) retry.catch(function () {});
+        showMutedNotice();
+      });
+    }
+
+    function showMutedNotice() {
+      if (document.getElementById('mutedNotice')) return;
+      var note = document.createElement('p');
+      note.id = 'mutedNotice';
+      note.className = 'muted-notice';
+      note.setAttribute('role', 'status');
+      note.textContent = 'Started muted — press M for sound.';
+      var container = document.querySelector('.video-container') || document.body;
+      container.appendChild(note);
+      setTimeout(function () { if (note.parentNode) note.remove(); }, 8000);
+    }
+
+    // v puts the playhead where it is, on the page, without hunting for the
+    // control bar: the numbers a viewer actually asks for mid-episode.
+    var progressBadge = null;
+
+    function toggleProgress() {
+      if (progressBadge) { progressBadge.remove(); progressBadge = null; return; }
+      progressBadge = document.createElement('div');
+      progressBadge.id = 'progress-badge';
+      progressBadge.className = 'progress-badge';
+      progressBadge.setAttribute('role', 'status');
+      var container = document.querySelector('.video-container') || document.body;
+      container.appendChild(progressBadge);
+      renderProgress();
+    }
+
+    function renderProgress() {
+      if (!progressBadge) return;
+      var pos = video.currentTime || 0;
+      var total = typeof player.duration === 'function' ? player.duration() : 0;
+      if (total && isFinite(total)) {
+        var percent = Math.round((pos / total) * 100);
+        progressBadge.textContent = formatClock(pos) + ' of ' + formatClock(total) + ' · ' + percent + '%';
+      } else {
+        progressBadge.textContent = formatClock(pos);
+      }
+    }
     function toggleCaptions() { var tracks = player.textTracks(); for (var i = 0; i < tracks.length; i++) { if (tracks[i].kind === "captions" || tracks[i].kind === "subtitles") { tracks[i].mode = (tracks[i].mode === "showing") ? "hidden" : "showing"; } } }
     function volumeUp() { player.volume(Math.min(1, player.volume() + 0.1)); }
     function volumeDown() { player.volume(Math.max(0, player.volume() - 0.1)); }
@@ -96,6 +152,7 @@
           seekTo(lastKnownProgress);
         }
         markProgressReady();
+        autoplayFromHere();
       });
       // Never let a slow progress read block dead-source recovery forever.
       setTimeout(markProgressReady, 3000);
@@ -141,6 +198,7 @@
 
       video.addEventListener('timeupdate', function () {
         if (video.paused && !isVideoPaused) { isVideoPaused = true; saveProgress(); }
+        renderProgress();
       });
       video.addEventListener('play', function () { isVideoPaused = false; });
     }
