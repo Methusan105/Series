@@ -1,98 +1,161 @@
 package ai.particle.series
 
 import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLDecoder
 
 /**
- * The site is the app, so the player you see is the site's: the same video.js
- * controls, the same subtitle menu, the same gist login.
+ * The site is the app, so what you see is the site: its pages, its video.js
+ * controls, its subtitle menu, its sign-in field for the gist token.
  *
- * What it cannot do is decode the picture. The library is 10-bit HEVC, most
- * phones have no decoder for that, and a WebView will draw a black frame instead.
- * So the picture is not drawn by the WebView at all: libVLC decodes into a
- * surface placed exactly under the video element, the element is made
- * transparent, and the two keep one clock — video.js's play, pause and seek drive
- * VLC, and VLC's position drives the progress bar.
+ * What the site cannot do on a phone is decode the picture. The library is
+ * 10-bit HEVC and a WebView has no decoder for it, so the picture is drawn
+ * outside the page: libVLC decodes into a surface sitting under the video
+ * element, the page is made transparent over it, and one clock keeps the two
+ * together — video.js drives play, pause and seek, VLC drives the progress bar.
+ *
+ * The player is optional on purpose. libVLC's own constructor calls
+ * System.exit(1) when its native library will not load, which on a device with
+ * no matching ABI is an app that dies on launch and leaves a black window. The
+ * shell therefore proves the library loads before it builds a player, and the
+ * site alone is what you get when it does not.
  */
 class MainActivity : ComponentActivity() {
 
-    private lateinit var libVlc: LibVLC
-    private lateinit var mediaPlayer: MediaPlayer
+    private var libVlc: LibVLC? = null
+    private var mediaPlayer: MediaPlayer? = null
     private lateinit var surface: VLCVideoLayout
     private lateinit var web: WebView
-
-    private var surfaceWidth = 1
-    private var surfaceHeight = 1
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var downloadsVisible = false
+    private var pageTitle = ""
+    private var pageSubtitle = 
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        libVlc = LibVLC(this, arrayListOf("--no-drop-late-frames", "--no-skip-frames", "--audio-time-stretch"))
-        mediaPlayer = MediaPlayer(libVlc).apply {
-            setEventListener { event ->
-                if (event.type == MediaPlayer.Event.EncounteredError) {
-                    Log.e("Series", "VLC could not decode ${event.type}")
-                    web.post { web.evaluateJavascript("window.__hybridFailed && window.__hybridFailed()", null) }
-                }
-            }
-        }
-
-        val root = ViewGroup.LayoutParams.MATCH_PARENT
         val container = android.widget.FrameLayout(this)
+        container.setBackgroundColor(Color.BLACK)
 
         surface = VLCVideoLayout(this)
-        container.addView(surface, android.widget.FrameLayout.LayoutParams(1, 1))
-        // libVLC refuses a surface that is not attached to a window yet, and that
-        // throw took the whole page down with it — which is a blank screen. The
-        // page now renders first, and the surface joins once it has a window.
-        surface.post {
-            runCatching { mediaPlayer.attachViews(surface, null, false, false) }
-                .onFailure { Log.e("Series", "could not attach the video surface: ${'$'}{it.message}") }
+        // Full size before the views are attached: libVLC builds its video output
+        // from the surface it is handed, and a zero-sized one is a player with no
+        // picture. The rectangle is narrowed to the video element once the page
+        // reports where that element sits.
+        container.addView(surface, android.widget.FrameLayout.LayoutParams(-1, -1))
+        surface.visibility = View.INVISIBLE
+
+        if (startPlayer()) {
+            surface.post {
+                runCatching { mediaPlayer?.attachViews(surface, null, false, false) }
+                    .onFailure { Log.e(TAG, "could not attach the video surface: ${it.message}") }
+            }
         }
 
         web = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
             settings.loadsImagesAutomatically = true
+            settings.userAgentString = settings.userAgentString + " SeriesApp"
             addJavascriptInterface(Bridge(), "seriesHost")
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String) {
+                    downloadsVisible = false
                     view.evaluateJavascript(HYBRID_SCRIPT, null)
+                    view.evaluateJavascript(PROBE_SCRIPT) { report ->
+                        Log.i(TAG, "page ready: $report")
+                    }
+                }
+
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (!request.isForMainFrame) return
+                    Log.e(TAG, "the page did not load: ${error.errorCode} ${error.description} (${request.url})")
+                    showDownloads("No network — showing what is on this phone.")
                 }
             }
-            setDownloadListener { downloadUrl, _, _, _, _ ->
-                saveInBackground(downloadUrl)
+            webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                    Log.i(TAG, "page: ${message.message()} (${message.sourceId()}:${message.lineNumber()})")
+                    return true
+                }
+            }
+            setDownloadListener { downloadUrl, _, _, mimeType, _ ->
+                startDownload(downloadUrl, mimeType)
             }
         }
-        container.addView(web, android.widget.FrameLayout.LayoutParams(root, root))
+        container.addView(web, android.widget.FrameLayout.LayoutParams(-1, -1))
         setContentView(container)
 
         web.loadUrl(SITE)
     }
 
+    /**
+     * True when libVLC can decode here. Loading the native library first is the
+     * whole point: it either loads, or it throws something this can catch instead
+     * of letting the player take the process down with it.
+     */
+    private fun startPlayer(): Boolean {
+        val loaded = runCatching { System.loadLibrary("vlcjni") }.isSuccess
+        if (!loaded) {
+            Log.e(TAG, "libVLC has no library for this device's ABI — the site will play instead")
+            return false
+        }
+        return runCatching {
+            val vlc = LibVLC(this, arrayListOf("--no-drop-late-frames", "--no-skip-frames", "--audio-time-stretch"))
+            val player = MediaPlayer(vlc)
+            player.setEventListener { event ->
+                when (event.type) {
+                    MediaPlayer.Event.Playing -> Log.i(TAG, "libVLC is playing")
+                    MediaPlayer.Event.EndReached -> Log.i(TAG, "libVLC reached the end")
+                    MediaPlayer.Event.EncounteredError -> {
+                        Log.e(TAG, "libVLC could not decode this file")
+                        web.post { web.evaluateJavascript("window.__hybridFailed && window.__hybridFailed()", null) }
+                    }
+                    MediaPlayer.Event.Vout -> Log.i(TAG, "libVLC video output ${event.voutCount} on")
+                }
+            }
+            libVlc = vlc
+            mediaPlayer = player
+            true
+        }.onFailure { Log.e(TAG, "no player: ${it.message}") }.getOrDefault(false)
+    }
+
     override fun onDestroy() {
-        mediaPlayer.stop()
-        mediaPlayer.release()
-        libVlc.release()
+        scope.cancel()
+        mediaPlayer?.let { it.stop(); it.release() }
+        libVlc?.release()
         super.onDestroy()
     }
 
@@ -100,38 +163,35 @@ class MainActivity : ComponentActivity() {
     inner class Bridge {
         @JavascriptInterface
         fun play(url: String, subtitle: String, startMs: Long, title: String) {
-            runOnUiThread {
-                val media = Media(libVlc, android.net.Uri.parse(url)).apply {
-                    setHWDecoderEnabled(true, false)
-                    addOption(":network-caching=3000")
-                    if (startMs > 1000) addOption(":start-time=${startMs / 1000}")
-                    if (subtitle.isNotEmpty()) addOption(":sub-file=$subtitle")
-                    if (title.isNotEmpty()) addOption(":meta-title=$title")
-                }
-                mediaPlayer.media = media
-                media.release()
-                mediaPlayer.play()
-            }
+            runOnUiThread { playSource(url, subtitle, startMs, title) }
+        }
+
+        @JavascriptInterface
+        fun playFile(path: String, subtitle: String, title: String) {
+            runOnUiThread { playSource(path, subtitle, 0L, title) }
         }
 
         @JavascriptInterface
         fun setPaused(paused: Boolean) {
-            runOnUiThread { if (paused) mediaPlayer.pause() else mediaPlayer.play() }
+            runOnUiThread { mediaPlayer?.let { if (paused) it.pause() else it.play() } }
         }
 
         @JavascriptInterface
         fun seek(ms: Long) {
-            runOnUiThread { mediaPlayer.time = ms.coerceAtLeast(0L) }
+            runOnUiThread { mediaPlayer?.time = ms.coerceAtLeast(0L) }
         }
 
         @JavascriptInterface
-        fun positionMs(): Long = mediaPlayer.time.coerceAtLeast(0L)
+        fun positionMs(): Long = mediaPlayer?.time?.coerceAtLeast(0L) ?: 0L
 
         @JavascriptInterface
-        fun durationMs(): Long = mediaPlayer.length.coerceAtLeast(0L)
+        fun durationMs(): Long = mediaPlayer?.length?.coerceAtLeast(0L) ?: 0L
 
         @JavascriptInterface
-        fun isPlaying(): Boolean = mediaPlayer.isPlaying
+        fun isPlaying(): Boolean = mediaPlayer?.isPlaying == true
+
+        @JavascriptInterface
+        fun hasPlayer(): Boolean = mediaPlayer != null
 
         @JavascriptInterface
         fun setRect(left: Int, top: Int, width: Int, height: Int) {
@@ -143,8 +203,6 @@ class MainActivity : ComponentActivity() {
                 surface.layoutParams = params
                 surface.x = left * density
                 surface.y = top * density
-                surfaceWidth = params.width
-                surfaceHeight = params.height
             }
         }
 
@@ -154,32 +212,133 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun openDownloads(reason: String) {
+            runOnUiThread { showDownloads(reason) }
+        }
+
+        @JavascriptInterface
+        fun openSite() {
+            runOnUiThread { web.loadUrl(SITE) }
+        }
+
+        @JavascriptInterface
+        fun pageInfo(title: String, videoUrl: String, subtitleUrl: String) {
+            pageTitle = title
+            pageSubtitle = subtitleUrl
+        }
+
+        @JavascriptInterface
+        fun deleteFile(path: String): Boolean {
+            val file = File(path)
+            val removed = file.delete()
+            File(file.parentFile, file.nameWithoutExtension + ".vtt").delete()
+            Log.i(TAG, "delete $path: $removed")
+            return removed
+        }
+
+        @JavascriptInterface
         fun log(message: String) {
-            Log.d("Series", message)
+            Log.d(TAG, "page: $message")
         }
     }
 
-    private fun saveInBackground(url: String) {
-        Thread {
+    private fun playSource(url: String, subtitle: String, startMs: Long, title: String) {
+        val player = mediaPlayer ?: run {
+            Log.w(TAG, "no player on this device; leaving the playback to the page")
+            web.evaluateJavascript("window.__hybridFailed && window.__hybridFailed()", null)
+            return
+        }
+        val target = if (url.startsWith("http")) android.net.Uri.parse(url) else android.net.Uri.fromFile(File(url))
+        val media = Media(libVlc, target).apply {
+            setHWDecoderEnabled(true, false)
+            addOption(":network-caching=3000")
+            if (startMs > 1000) addOption(":start-time=${startMs / 1000}")
+            if (subtitle.isNotEmpty()) {
+                addOption(":sub-file=$subtitle")
+                addOption(":sub-autodetect-file=1")
+            }
+            if (title.isNotEmpty()) addOption(":meta-title=$title")
+        }
+        Log.i(TAG, "playing $url")
+        player.media = media
+        media.release()
+        player.play()
+    }
+
+    /**
+     * The site's own Download button, answered here instead of by the browser, so
+     * the file lands in this app's storage with its subtitle beside it and shows
+     * up in the offline list rather than in a downloads folder nobody looks in.
+     */
+    private fun startDownload(url: String, mimeType: String?) {
+        Log.i(TAG, "downloading $url")
+        val asset = java.net.URLDecoder.decode(url.substringAfterLast('/'), "UTF-8").substringBefore('?')
+        val fromTitle = Regex("(.+?)\\s*[—-]\\s*S(\\d{2})E(\\d{2})").find(pageTitle)
+        val show = fromTitle?.groupValues?.get(1)?.trim()
+            ?: asset.substringBefore(Regex("[Ss]\\d{2}[Ee]\\d{2}")).trimEnd('.', ' ', '-')
+        val season = fromTitle?.groupValues?.get(2)?.toIntOrNull()
+            ?: Regex("[Ss](\\d{2})").find(asset)?.groupValues?.get(1)?.toIntOrNull()
+            ?: 1
+        val episode = fromTitle?.groupValues?.get(3)?.toIntOrNull()
+            ?: Regex("[Ee](\\d{2})").find(asset)?.groupValues?.get(1)?.toIntOrNull()
+            ?: 0
+        val subtitle = pageSubtitle.takeIf { it.isNotBlank() && it.startsWith("http") } ?: ""
+        val key = Episode(episode, "", listOf(url), subtitle)
+
+        scope.launch {
+            notify("Downloading $asset", 0, true)
             runCatching {
-                val name = URLDecoder.decode(url.substringAfterLast('/'), "UTF-8").ifBlank { "episode.mp4" }
-                val target = File(File(getExternalFilesDir(null), "downloads"), name)
-                target.parentFile?.mkdirs()
-                val connection = URL(url).openConnection() as HttpURLConnection
-                connection.instanceFollowRedirects = true
-                connection.setRequestProperty("User-Agent", "SeriesApp")
-                connection.inputStream.use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
+                Downloads.fetch(this@MainActivity, show.ifBlank { "Series" }, season, key) { progress ->
+                    notify("Downloading $asset", (progress * 100).toInt(), true)
                 }
-                connection.disconnect()
-                Log.i("Series", "saved ${target.absolutePath}")
-            }.onFailure { Log.e("Series", "download failed: ${it.message}") }
-        }.start()
+            }.onSuccess { file ->
+                notify("Downloaded $asset", 100, false)
+                Log.i(TAG, "saved ${file.absolutePath} (${file.length()} bytes)")
+            }.onFailure {
+                notify("Download failed: $asset", 0, false)
+                Log.e(TAG, "download failed: ${it.message}")
+            }
+        }
+    }
+
+    private fun showDownloads(reason: String) {
+        downloadsVisible = true
+        val items = Downloads.list(this).map { file ->
+            val subtitle = File(file.parentFile, file.nameWithoutExtension + ".vtt")
+            Triple(file, file.nameWithoutExtension, if (subtitle.exists()) subtitle.path else "")
+        }
+        web.loadDataWithBaseURL(SITE_ROOT, OfflinePage.html(this, items, reason), "text/html", "utf-8", null)
+    }
+
+    private fun notify(title: String, percent: Int, ongoing: Boolean) {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+        val notification = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title)
+            .setOnlyAlertOnce(true)
+            .setOngoing(ongoing)
+            .apply { if (ongoing) setProgress(100, percent, false) }
+            .build()
+        runCatching { manager.notify(CHANNEL.hashCode(), notification) }
     }
 
     private companion object {
+        const val TAG = "Series"
+        const val CHANNEL = "downloads"
         const val SITE = "https://methusan105.github.io/Series/index.html"
+        const val SITE_ROOT = "https://methusan105.github.io/Series/"
+        const val SUBS = "https://raw.githubusercontent.com/Methusan105/Series/main"
 
+        /**
+         * Handed to every page the shell loads. It hides the element the WebView
+         * would draw into, makes the page transparent so the surface underneath is
+         * what you see, and keeps the page's clock and VLC's in step.
+         */
         val HYBRID_SCRIPT = """
         (function () {
           if (window.__hybrid) return; window.__hybrid = true;
@@ -188,18 +347,36 @@ class MainActivity : ComponentActivity() {
           style.textContent = [
             '.vjs-tech { opacity: 0 !important; }',
             '.video-js, .video-container, #my-video, .player { background: transparent !important; }',
-            '#sourceError { display: none !important; }'
+            '#sourceError { display: none !important; }',
+            'body.offline-card { background: #000 !important; }'
           ].join(' ');
           document.head && document.head.appendChild(style);
+
+          function chip(text, onClick) {
+            var el = document.createElement('button');
+            el.textContent = text;
+            el.style.cssText = 'position:fixed;right:16px;bottom:88px;z-index:2147483647;padding:12px 18px;' +
+              'border:1px solid rgba(255,255,255,0.18);border-radius:999px;background:rgba(20,20,20,0.92);' +
+              'color:#e5e5e5;font:600 14px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;';
+            el.onclick = onClick;
+            document.body.appendChild(el);
+            return el;
+          }
 
           function attach() {
             var video = document.getElementById('my-video');
             var player = window.player;
             if (!video || !player) return setTimeout(attach, 200);
 
+            if (!document.getElementById('seriesDownloadsChip')) {
+              var el = chip('Downloads', function () { seriesHost.openDownloads(''); });
+              el.id = 'seriesDownloadsChip';
+            }
+
             var source = (video.querySelector('source') || {}).src || '';
             var track = (video.querySelector('track') || {}).src || '';
             var start = Math.round((video.currentTime || 0) * 1000);
+            seriesHost.pageInfo(document.title || '', source, track);
             if (source) seriesHost.play(source, track, start, document.title);
 
             player.on('play', function () { seriesHost.setPaused(false); });
@@ -209,11 +386,14 @@ class MainActivity : ComponentActivity() {
             player.duration = function () { return seriesHost.durationMs() / 1000; };
 
             window.__hybridFailed = function () {
-              var box = document.querySelector('.video-container') || document.body;
-              var note = document.createElement('p');
-              note.className = 'hint';
-              note.textContent = 'This file would not decode.';
-              box.appendChild(note);
+              var note = document.getElementById('seriesNoPlayer');
+              if (note) return;
+              note = document.createElement('p');
+              note.id = 'seriesNoPlayer';
+              note.style.cssText = 'position:absolute;inset:auto 0 40% 0;text-align:center;color:#a5a5a5;' +
+                'font:600 15px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;z-index:50';
+              note.textContent = 'This phone has no decoder for this file.';
+              (document.querySelector('.video-container') || document.body).appendChild(note);
             };
 
             setInterval(function () {
@@ -228,10 +408,29 @@ class MainActivity : ComponentActivity() {
                 Math.round(rect.left), Math.round(rect.top),
                 Math.round(rect.width), Math.round(rect.height)
               );
-              seriesHost.setVideoVisible(rect.width > 0 && rect.height > 0 && !video.paused);
+              var live = rect.width > 0 && rect.height > 0 &&
+                (seriesHost.isPlaying() || player.paused() === false);
+              seriesHost.setVideoVisible(live);
             }, 500);
           }
           attach();
+        })();
+        """
+
+        /** Logged on every page load so a page that did not come up says why. */
+        val PROBE_SCRIPT = """
+        (function () {
+          var video = document.getElementById('my-video');
+          return JSON.stringify({
+            url: location.href,
+            title: document.title,
+            state: document.readyState,
+            video: !!video,
+            source: video ? ((video.querySelector('source') || {}).src || '') : '',
+            track: video ? ((video.querySelector('track') || {}).src || '') : '',
+            player: typeof window.player,
+            text: (document.body ? document.body.innerText.slice(0, 160) : '')
+          });
         })();
         """
     }

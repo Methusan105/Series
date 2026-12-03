@@ -14,11 +14,6 @@ android {
         versionCode = 1
         versionName = "0.1"
 
-        ndk {
-            // libVLC ships decoders per architecture and the x86 pair is only
-            // useful to an emulator; leaving them out halves the download.
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-        }
     }
 
     buildTypes {
@@ -27,6 +22,11 @@ android {
             // what the app actually runs as. It is signed with the debug key only
             // because no stable keystore is configured yet, which costs an
             // uninstall per update and nothing else.
+            ndk {
+                // libVLC ships decoders per architecture and the x86 pair is only
+                // useful to an emulator; leaving them out halves the download.
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("debug")
