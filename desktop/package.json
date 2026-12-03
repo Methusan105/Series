@@ -50,7 +50,8 @@
       "maintainer": "Methusan105 <methusan105@users.noreply.github.com>",
       "synopsis": "Series and Movies, with downloads and offline playback"
     },
-    "publish": null
+    "publish": null,
+    "electronDist": "node_modules/electron/dist"
   },
   "homepage": "https://methusan105.github.io/Series/"
 }
