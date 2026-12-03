@@ -47,7 +47,23 @@ object Progress {
             .edit().putString(KEY_SETTINGS, json.toString()).apply()
     }
 
-    private fun storeFile(context: Context) = File(context.filesDir, GIST_FILE)
+    /**
+     * Progress lives beside the library cache, but storage on this phone has
+     * refused that directory more than once — an open that returns ENOENT for a
+     * folder that should exist — and an uncaught throw there took the whole app
+     * down from a handler thread. So the directory is made, and when it cannot be
+     * made the file moves somewhere that works rather than crashing.
+     */
+    private fun storeFile(context: Context): File {
+        val home = runCatching { context.filesDir }.getOrNull()
+        if (home != null) {
+            runCatching { home.mkdirs() }
+            if (home.exists()) return File(home, GIST_FILE)
+        }
+        val fallback = runCatching { context.getExternalFilesDir(null) }.getOrNull()
+            ?.also { runCatching { it.mkdirs() } }
+        return File(fallback ?: context.cacheDir, GIST_FILE)
+    }
 
     // Held in memory because every episode row asks for its position: parsing the
     // file per row was the cost that made a list feel heavy, not the file itself.
@@ -67,7 +83,8 @@ object Progress {
 
     private fun writeLocal(context: Context, store: JSONObject) {
         cached = store
-        storeFile(context).writeText(store.toString())
+        runCatching { storeFile(context).writeText(store.toString()) }
+            .onFailure { android.util.Log.e("Series", "progress not written: ${it.message}") }
     }
 
     fun urlFor(page: String): String =
