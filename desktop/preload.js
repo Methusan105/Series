@@ -85,7 +85,44 @@ function addButtons() {
     }
   });
 
+  const playLocal = document.createElement('button');
+  playLocal.type = 'button';
+  playLocal.className = 'preload-btn';
+  playLocal.textContent = 'Play downloaded';
+  playLocal.style.marginLeft = '8px';
+  playLocal.addEventListener('click', async () => {
+    try {
+      const local = await ipcRenderer.invoke('playable', location_);
+      if (!local) {
+        explain.hidden = false;
+        explain.textContent = 'Not downloaded yet — Save to Disk first.';
+        return;
+      }
+      const video = document.getElementById('my-video');
+      video.src = local.video;
+      for (const stale of [...video.querySelectorAll('track')]) stale.remove();
+      if (local.subtitle) {
+        const track = document.createElement('track');
+        track.kind = 'subtitles';
+        track.src = local.subtitle;
+        track.srclang = 'en';
+        track.label = 'English';
+        track.default = true;
+        video.appendChild(track);
+      }
+      video.load();
+      const playing = video.play();
+      if (playing && playing.catch) playing.catch(() => {});
+      explain.hidden = false;
+      explain.textContent = 'Playing the copy on this machine.';
+    } catch (error) {
+      explain.hidden = false;
+      explain.textContent = error.message;
+    }
+  });
+
   footer.appendChild(download);
+  footer.appendChild(playLocal);
   footer.appendChild(watchOutside);
   footer.parentNode.insertBefore(explain, footer.nextSibling);
 

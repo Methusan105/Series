@@ -1,4 +1,5 @@
-const { app, BrowserWindow, ipcMain, shell, session } = require('electron');
+const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -134,6 +135,59 @@ ipcMain.handle('mpv', async (_event, { show, season, episode, url, subtitle }) =
   child.on('error', () => {});
   child.unref();
   return true;
+});
+
+// A downloaded episode cannot be played from file:// — that gives no range
+// support, and seeking is the whole reason to keep it. So the app serves its own
+// storage over loopback, which the page's player treats like any other URL.
+let mediaServer = null;
+let mediaPort = 0;
+
+function startMediaServer() {
+  if (mediaServer) return Promise.resolve(mediaPort);
+  return new Promise((resolve) => {
+    mediaServer = http.createServer((request, response) => {
+      const parsedUrl = new URL(request.url, 'http://127.0.0.1');
+      const file = path.resolve(parsedUrl.searchParams.get('path') || '');
+      if (!file.startsWith(path.resolve(downloadsDir())) || !fs.existsSync(file)) {
+        response.writeHead(404).end();
+        return;
+      }
+      const stat = fs.statSync(file);
+      const type = file.endsWith('.vtt') ? 'text/vtt' : 'video/mp4';
+      const range = request.headers.range;
+      if (range) {
+        const [from, to] = range.replace('bytes=', '').split('-');
+        const start = Number(from) || 0;
+        const end = to ? Number(to) : stat.size - 1;
+        response.writeHead(206, {
+          'Content-Type': type,
+          'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': end - start + 1
+        });
+        fs.createReadStream(file, { start, end }).pipe(response);
+        return;
+      }
+      response.writeHead(200, { 'Content-Type': type, 'Content-Length': stat.size, 'Accept-Ranges': 'bytes' });
+      fs.createReadStream(file).pipe(response);
+    });
+    mediaServer.listen(0, '127.0.0.1', () => {
+      mediaPort = mediaServer.address().port;
+      resolve(mediaPort);
+    });
+  });
+}
+
+ipcMain.handle('playable', async (_event, { show, season, episode }) => {
+  const file = episodePath(show, season, episode);
+  if (!fs.existsSync(file)) return null;
+  const port = await startMediaServer();
+  const track = subtitlePath(show, season, episode);
+  return {
+    video: `http://127.0.0.1:${port}/?path=${encodeURIComponent(file)}`,
+    subtitle: fs.existsSync(track) ? `http://127.0.0.1:${port}/?path=${encodeURIComponent(track)}` : null
+  };
 });
 
 ipcMain.handle('open', async (_event, target) => {
