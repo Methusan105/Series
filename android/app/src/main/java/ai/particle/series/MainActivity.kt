@@ -58,7 +58,7 @@ class MainActivity : ComponentActivity() {
     private var pageTitle = ""
     private var pageSubtitle = ""
     private var rect = intArrayOf(0, 0, 1, 1)
-    private var pending: Triple<String, String, Long>? = null
+    private var pending: Pending? = null
     private var onSoftwareDecoder = false
     private val trace = ArrayDeque<String>()
 
