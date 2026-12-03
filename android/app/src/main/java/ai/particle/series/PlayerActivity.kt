@@ -95,7 +95,12 @@ class PlayerActivity : ComponentActivity() {
         controls.visibility = View.VISIBLE
         titleView.text = "$showTitle S%02dE%02d".format(seasonNumber, episodeNumber)
         lifecycleScope.launch {
-            shows = runCatching { Library.load(this@PlayerActivity) }.getOrDefault(emptyList())
+            val pulled = runCatching { Library.load(this@PlayerActivity) }
+            shows = pulled.getOrDefault(emptyList())
+            note(
+                "player has ${shows.size} shows for [$showTitle] S$episodeNumber's season $seasonNumber" +
+                    (pulled.exceptionOrNull()?.let { " — the load failed: ${it.message}" } ?: "")
+            )
             val season = season()
             if (season == null) {
                 titleView.text = "That season is not in the library."
