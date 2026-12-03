@@ -17,6 +17,9 @@ object Ui {
     const val ACCENT = 0xFFE50914.toInt()
     const val TEXT = 0xFFE5E5E5.toInt()
     const val MUTED = 0xFFA5A5A5.toInt()
+    // On the player's translucent bar the muted grey sits too close to the film
+    // behind it, so the chrome uses a lighter one.
+    const val CHROME_MUTED = 0xFFBEBEBE.toInt()
 
     fun dp(context: Context, value: Float): Int =
         (value * context.resources.displayMetrics.density).toInt()

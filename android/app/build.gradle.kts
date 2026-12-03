@@ -58,4 +58,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.4.1")
     // Posters, because a library without them is a list.
     implementation("io.coil-kt:coil:2.6.0")
+    // The software decoder behind the hardware one: ten-bit H.264 has no hardware
+    // support on any phone, and libVLC is what plays those files.
+    implementation("org.videolan.android:libvlc-all:3.6.2")
 }
