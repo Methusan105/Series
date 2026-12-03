@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
     private var pending: Pending? = null
     private var onSoftwareDecoder = false
     private val trace = ArrayDeque<String>()
+    private var playerProblem: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -134,9 +135,10 @@ class MainActivity : ComponentActivity() {
      * of letting the player take the process down with it.
      */
     private fun startPlayer(): Boolean {
-        val loaded = runCatching { System.loadLibrary("vlcjni") }.isSuccess
-        if (!loaded) {
-            Log.e(TAG, "libVLC has no library for this device's ABI — the site will play instead")
+        val loadError = runCatching { System.loadLibrary("vlcjni") }.exceptionOrNull()
+        if (loadError != null) {
+            playerProblem = loadError::class.java.simpleName + ": " + (loadError.message ?: "no message")
+            note("libvlcjni would not load — $playerProblem")
             return false
         }
         return runCatching {
@@ -160,7 +162,10 @@ class MainActivity : ComponentActivity() {
             libVlc = vlc
             mediaPlayer = player
             true
-        }.onFailure { Log.e(TAG, "no player: ${it.message}") }.getOrDefault(false)
+        }.onFailure {
+            playerProblem = it::class.java.simpleName + ": " + (it.message ?: "no message")
+            note("the player would not start — $playerProblem")
+        }.getOrDefault(false)
     }
 
     override fun onDestroy() {
@@ -254,13 +259,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The last few lines the app lived through, for a screen with no working logcat. */
+    /**
+     * The last few lines the app lived through. They go to a file as well as to
+     * logcat: this phone returns nothing at all from logcat, and a screen cannot
+     * be read remotely, so the file is the only channel that reaches whoever is
+     * looking.
+     */
     private fun note(line: String) {
         synchronized(trace) {
             trace.addLast(line)
             while (trace.size > 6) trace.removeFirst()
         }
         Log.i(TAG, line)
+        runCatching {
+            val folder = getExternalFilesDir(null) ?: filesDir
+            folder.mkdirs()
+            File(folder, "log.txt").appendText(line + "\n")
+        }
     }
 
     /** Shrunk rather than hidden: the surface has to outlive every rectangle change. */
@@ -280,7 +295,7 @@ class MainActivity : ComponentActivity() {
 
     private fun playSource(url: String, subtitle: String, startMs: Long, title: String) {
         if (mediaPlayer == null) {
-            fail("This build has no player.")
+            fail("This build has no player — " + (playerProblem ?: "no reason was recorded"))
             return
         }
         pending = Pending(url, subtitle, startMs, title)
