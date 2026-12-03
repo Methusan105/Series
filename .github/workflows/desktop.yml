@@ -80,8 +80,7 @@ jobs:
             desktop/dist/*.zip
           if-no-files-found: warn
 
-      - name: Attach them to the release
-        if: runner.os == 'Linux'
+      - name: Attach this platform's installers
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.release_tag }}
@@ -91,3 +90,15 @@ jobs:
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "Series desktop" \
                  --notes "Download the installer for your platform. Linux: AppImage runs anywhere, the .pacman package is for Arch. macOS: .dmg. Windows: .exe."
+          found=0
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            gh release upload "$tag" "$file" --repo "$GITHUB_REPOSITORY" --clobber
+            found=$((found + 1))
+          done < <(find desktop/dist -maxdepth 1 -type f \
+              \( -name '*.AppImage' -o -name '*.pacman' -o -name '*.exe' -o -name '*.dmg' -o -name '*.zip' \) -print)
+          if [ "$found" -eq 0 ]; then
+            echo "::error::this runner built no installer to attach"
+            exit 1
+          fi
+          echo "attached $found installer(s) to $tag"
