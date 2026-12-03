@@ -42,6 +42,13 @@ interface Engine {
     fun seekTo(ms: Long)
     fun speed(value: Float)
     fun captions(enabled: Boolean)
+
+    /** True once this engine has somewhere real to draw. */
+    fun attached(): Boolean = true
+
+    /** Called whenever the window comes back to the front. */
+    fun reattach() {}
+
     fun release()
 }
 
@@ -127,6 +134,23 @@ class SoftwareEngine private constructor(
     override val duration: Long get() = player.length.coerceAtLeast(0L)
     override val position: Long get() = player.time.coerceAtLeast(0L)
 
+    override fun attached(): Boolean =
+        layout.width > 0 && layout.height > 0 && runCatching { player.vlcVout.areViewsAttached() }.getOrDefault(false)
+
+    /**
+     * The surface only exists once the window is laid out and awake — an activity
+     * that was created while the screen slept has a zero-sized view, and libVLC
+     * attached to it draws nothing at all. So the attach is a thing to retry, on
+     * every resume, until the surface reports a size.
+     */
+    override fun reattach() {
+        if (attached()) return
+        if (layout.width <= 0 || layout.height <= 0) return
+        runCatching {
+            if (!player.vlcVout.areViewsAttached()) player.attachViews(layout, null, false, false)
+        }.onFailure { android.util.Log.e("Series", "software views refused: ${it.message}") }
+    }
+
     override fun open(uri: Uri, subtitle: Uri?, startMs: Long) {
         val media = Media(libVlc, uri).apply {
             // Software on purpose: this engine exists because the hardware refused
@@ -182,15 +206,6 @@ class SoftwareEngine private constructor(
                     if (event.type == MediaPlayer.Event.EncounteredError) {
                         onFailure("libVLC could not decode this file either")
                     }
-                }
-                // Attached once the view is laid out and in a window: VLC builds
-                // its video output from the surface it is given, and a surface
-                // that does not exist yet is a player with nothing to draw on.
-                layout.doOnLayout {
-                    runCatching {
-                        player.attachViews(layout, null, false, false)
-                        android.util.Log.i("Series", "software views attached: ${player.vlcVout.areViewsAttached()}")
-                    }.onFailure { android.util.Log.e("Series", "software views refused: ${it.message}") }
                 }
                 SoftwareEngine(lib, player, layout)
             }.onFailure { android.util.Log.e("Series", "no software engine: ${it.message}") }

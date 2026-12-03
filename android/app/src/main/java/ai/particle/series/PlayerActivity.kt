@@ -190,12 +190,36 @@ class PlayerActivity : ComponentActivity() {
             note("libVLC is not available on this device")
             return
         }
-        made.open(source, track, where)
-        note("software surface attached: ${softwareView.width}x${softwareView.height}")
+        ensureSoftwareSurface {
+            made.reattach()
+            made.open(source, track, where)
+            note("software surface ${softwareView.width}x${softwareView.height}, attached ${made.attached()}")
+        }
         made.captions(captionsWanted)
         made.speed(speedWanted)
         engine = made
         arm()
+    }
+
+    /**
+     * Waits for the software surface to be a real size before handing it a film.
+     * The first attempt often lands while the window is still measuring, and a
+     * player attached to nothing reports no error — it simply draws nothing.
+     */
+    private fun ensureSoftwareSurface(attempt: Int = 0, then: () -> Unit) {
+        val engine_ = software
+        val ready = engine_ != null && softwareView.width > 0 && softwareView.height > 0
+        note("software surface attempt ${attempt + 1}: ${softwareView.width}x${softwareView.height}")
+        if (ready || attempt >= 12) {
+            then()
+            return
+        }
+        handler.postDelayed({ ensureSoftwareSurface(attempt + 1, then) }, 300)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        handler.postDelayed({ engine?.reattach() }, 300)
     }
 
     @SuppressLint("ClickableViewAccessibility")
