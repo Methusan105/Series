@@ -447,7 +447,7 @@ private fun WatchScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            onSaved(player.time / 1000f, player.length / 1000f.coerceAtLeast(0L))
+            onSaved(player.time / 1000f, player.length.coerceAtLeast(0L) / 1000f)
             onFinished()
             player.stop()
             player.release()
