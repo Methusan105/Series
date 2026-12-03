@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
 
 private sealed class Screen {
     object Library : Screen()
+    object Continue : Screen()
     object Downloads : Screen()
     object Settings : Screen()
     data class Seasons(val show: Show) : Screen()
@@ -136,6 +137,7 @@ private fun SeriesApp() {
                             is Screen.Seasons -> now.show.title
                             is Screen.Episodes -> "${now.show.title} · S${now.season.season}"
                             is Screen.Watch -> "S${now.season.season}E${now.episode.episode}"
+                            Screen.Continue -> "Continue watching"
                             Screen.Downloads -> "Downloaded"
                             Screen.Settings -> "Gist login"
                             else -> "Series"
@@ -147,6 +149,7 @@ private fun SeriesApp() {
                 actions = {
                     when (screen) {
                         Screen.Library -> {
+                            TextButton(onClick = { screen = Screen.Continue }) { Text("Continue") }
                             TextButton(onClick = { screen = Screen.Downloads }) { Text("Downloads") }
                             TextButton(onClick = { screen = Screen.Settings }) { Text("Account") }
                         }
@@ -181,15 +184,48 @@ private fun SeriesApp() {
                         )
                     },
                 )
-                is Screen.Watch -> WatchScreen(
-                    show = now.show,
-                    season = now.season,
-                    episode = now.episode,
-                    local = now.local,
-                    onSaved = { seconds, duration ->
-                        Progress.remember(context, now.episode.page, seconds, duration)
+                is Screen.Watch -> {
+                    val episodes = now.season.episodes
+                    val index = episodes.indexOfFirst { it.episode == now.episode.episode }
+                    fun open(episode: Episode) {
+                        screen = Screen.Watch(
+                            now.show,
+                            now.season,
+                            episode,
+                            Downloads.file(context, now.show.title, now.season.season, episode)
+                                .takeIf { it.exists() },
+                        )
+                    }
+                    WatchScreen(
+                        show = now.show,
+                        season = now.season,
+                        episode = now.episode,
+                        local = now.local,
+                        onSaved = { seconds, duration ->
+                            Progress.remember(context, now.episode.page, seconds, duration)
+                        },
+                        onPrev = if (index > 0) ({ open(episodes[index - 1]) }) else null,
+                        onNext = if (index >= 0 && index + 1 < episodes.size) ({ open(episodes[index + 1]) }) else null,
+                        onBack = { screen = Screen.Episodes(now.show, now.season) },
+                    )
+                }
+                Screen.Continue -> ContinueScreen(
+                    shows = shows ?: emptyList(),
+                    onOpen = { page ->
+                        val located = locate(shows ?: emptyList(), page)
+                        if (located == null) {
+                            screen = Screen.Library
+                        } else {
+                            val (show, season, episode) = located
+                            screen = Screen.Watch(
+                                show,
+                                season,
+                                episode,
+                                Downloads.file(context, show.title, season.season, episode)
+                                    .takeIf { it.exists() },
+                            )
+                        }
                     },
-                    onBack = { screen = Screen.Episodes(now.show, now.season) },
                 )
                 Screen.Downloads -> DownloadsScreen { file ->
                     screen = Progress.parseDownloaded(shows ?: emptyList(), file)?.let {
@@ -357,6 +393,8 @@ private fun WatchScreen(
     episode: Episode,
     local: File?,
     onSaved: (Float, Float) -> Unit,
+    onPrev: (() -> Unit)?,
+    onNext: (() -> Unit)?,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -459,6 +497,69 @@ private fun WatchScreen(
             onSaved(player.currentPosition / 1000f, player.duration.coerceAtLeast(0L) / 1000f)
         }
     }
+
+    // The site offers these as keys; here they are the row over the video, which
+    // is the same three things with a thumb instead of a keyboard.
+    Row(
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(onClick = { onPrev?.invoke() }, enabled = onPrev != null) { Text("Prev") }
+        TextButton(onClick = { onNext?.invoke() }, enabled = onNext != null) { Text("Next") }
+        TextButton(onClick = {
+            problem = null
+            val at = player.currentPosition
+            player.seekTo(at)
+            player.prepare()
+            player.playWhenReady = true
+        }) { Text("Refresh") }
+        Text(
+            clockOf(player.currentPosition / 1000f) + " / " +
+                clockOf((if (player.duration > 0) player.duration else 0L) / 1000f),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@Composable
+private fun ContinueScreen(shows: List<Show>, onOpen: (String) -> Unit) {
+    val context = LocalContext.current
+    val entries = remember { Progress.entries(context) }
+    if (entries.isEmpty()) {
+        Box(Modifier.fillMaxSize(), Alignment.Center) { Text("No saved progress yet") }
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize()) {
+        items(entries, key = { it.page }) { entry ->
+            Row(
+                Modifier.fillMaxWidth().clickable { onOpen(entry.page) }.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(entry.page, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "at ${clockOf(entry.seconds)}" +
+                            if (shows.isNotEmpty() && locate(shows, entry.page) == null) " · not in this library" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                TextButton(onClick = { onOpen(entry.page) }) { Text("Resume") }
+            }
+            Divider()
+        }
+    }
+}
+
+private fun locate(shows: List<Show>, page: String): Triple<Show, Season, Episode>? {
+    for (show in shows) {
+        for (season in show.seasons) {
+            for (episode in season.episodes) {
+                if (episode.page == page) return Triple(show, season, episode)
+            }
+        }
+    }
+    return null
 }
 
 @Composable

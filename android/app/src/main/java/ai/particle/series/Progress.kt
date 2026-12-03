@@ -83,6 +83,31 @@ object Progress {
         writeLocal(context, store)
     }
 
+    data class Entry(val page: String, val seconds: Float, val updatedAt: Long)
+
+    /** Everything with a position, newest first, the way the site's home page lists it. */
+    fun entries(context: Context): List<Entry> {
+        val section = readLocal(context).optJSONObject(SECTION) ?: return emptyList()
+        val out = mutableListOf<Entry>()
+        section.keys().forEach { url ->
+            val entry = section.optJSONObject(url) ?: return@forEach
+            val seconds = entry.optDouble("progress", 0.0).toFloat()
+            if (seconds <= 0f) return@forEach
+            val page = pageFromUrl(url) ?: return@forEach
+            out += Entry(page, seconds, entry.optLong("updatedAt"))
+        }
+        return out.sortedByDescending { it.updatedAt }
+    }
+
+    /** `…/Series/Supernatural/S05/5.html` back to `Supernatural/S05/5.html`. */
+    fun pageFromUrl(url: String): String? {
+        val marker = "/Series/"
+        val index = url.indexOf(marker)
+        if (index < 0) return null
+        val tail = url.substring(index + marker.length).substringBefore('#').substringBefore('?')
+        return tail.split("/").joinToString("/") { segment -> segment.replace("%20", " ") }
+    }
+
     /** Pull the gist, fold it into this device's copy, and report what came back. */
     suspend fun pull(context: Context): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
