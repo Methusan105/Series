@@ -158,9 +158,7 @@ class MainActivity : ComponentActivity() {
             val player = MediaPlayer(vlc)
             player.setEventListener { event ->
                 when (event.type) {
-                    MediaPlayer.Event.Playing -> note(
-                        "playing" + (mediaPlayer?.spuCount?.let { ", $it subtitle track(s)" } ?: "")
-                    )
+                    MediaPlayer.Event.Playing -> note("playing")
                     MediaPlayer.Event.EndReached -> note("reached the end")
                     MediaPlayer.Event.EncounteredError -> {
                         if (!onSoftwareDecoder) {
