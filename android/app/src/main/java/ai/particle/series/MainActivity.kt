@@ -57,6 +57,10 @@ class MainActivity : ComponentActivity() {
     private var downloadsVisible = false
     private var pageTitle = ""
     private var pageSubtitle = ""
+    private var rect = intArrayOf(0, 0, 1, 1)
+    private var pending: Triple<String, String, Long>? = null
+    private var onSoftwareDecoder = false
+    private val trace = ArrayDeque<String>()
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,7 +76,10 @@ class MainActivity : ComponentActivity() {
         // picture. The rectangle is narrowed to the video element once the page
         // reports where that element sits.
         container.addView(surface, android.widget.FrameLayout.LayoutParams(-1, -1))
-        surface.visibility = View.INVISIBLE
+        // Visible from the first frame on purpose. A SurfaceView set INVISIBLE
+        // never creates its surface, and libVLC handed a surface that does not
+        // exist reports EncounteredError — which reads as 'no decoder' when the
+        // phone has one. Hidden means shrunk, never INVISIBLE.
 
         if (startPlayer()) {
             surface.post {
@@ -137,13 +144,17 @@ class MainActivity : ComponentActivity() {
             val player = MediaPlayer(vlc)
             player.setEventListener { event ->
                 when (event.type) {
-                    MediaPlayer.Event.Playing -> Log.i(TAG, "libVLC is playing")
-                    MediaPlayer.Event.EndReached -> Log.i(TAG, "libVLC reached the end")
+                    MediaPlayer.Event.Playing -> note("playing")
+                    MediaPlayer.Event.EndReached -> note("reached the end")
                     MediaPlayer.Event.EncounteredError -> {
-                        Log.e(TAG, "libVLC could not decode this file")
-                        web.post { web.evaluateJavascript("window.__hybridFailed && window.__hybridFailed()", null) }
+                        if (!onSoftwareDecoder) {
+                            note("the hardware decoder refused it; opening it again in software")
+                            web.post { start(software = true) }
+                        } else {
+                            fail("VLC could not decode this file, hardware or software.")
+                        }
                     }
-                    MediaPlayer.Event.Vout -> Log.i(TAG, "libVLC video output ${event.voutCount} on")
+                    MediaPlayer.Event.Vout -> note("video output ${event.voutCount} on")
                 }
             }
             libVlc = vlc
@@ -196,19 +207,17 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun setRect(left: Int, top: Int, width: Int, height: Int) {
             runOnUiThread {
-                val density = resources.displayMetrics.density
-                val params = surface.layoutParams
-                params.width = (width * density).toInt().coerceAtLeast(1)
-                params.height = (height * density).toInt().coerceAtLeast(1)
-                surface.layoutParams = params
-                surface.x = left * density
-                surface.y = top * density
+                rect = intArrayOf(left, top, width, height)
+                place(left, top, width, height)
             }
         }
 
         @JavascriptInterface
         fun setVideoVisible(visible: Boolean) {
-            runOnUiThread { surface.visibility = if (visible) View.VISIBLE else View.INVISIBLE }
+            runOnUiThread {
+                if (visible) place(rect[0], rect[1], rect[2], rect[3])
+                else place(0, 0, 1, 1)
+            }
         }
 
         @JavascriptInterface
@@ -237,33 +246,86 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun status(): String = traced()
+
+        @JavascriptInterface
         fun log(message: String) {
             Log.d(TAG, "page: $message")
         }
     }
 
+    /** The last few lines the app lived through, for a screen with no working logcat. */
+    private fun note(line: String) {
+        synchronized(trace) {
+            trace.addLast(line)
+            while (trace.size > 6) trace.removeFirst()
+        }
+        Log.i(TAG, line)
+    }
+
+    /** Shrunk rather than hidden: the surface has to outlive every rectangle change. */
+    private fun place(left: Int, top: Int, width: Int, height: Int) {
+        val density = resources.displayMetrics.density
+        val params = surface.layoutParams
+        params.width = (width * density).toInt().coerceAtLeast(1)
+        params.height = (height * density).toInt().coerceAtLeast(1)
+        surface.layoutParams = params
+        surface.x = left * density
+        surface.y = top * density
+    }
+
+    private fun nameOf(url: String): String = url.substringAfterLast('/').substringBefore('?')
+
+    private data class Pending(val url: String, val subtitle: String, val startMs: Long, val title: String)
+
     private fun playSource(url: String, subtitle: String, startMs: Long, title: String) {
-        val player = mediaPlayer ?: run {
-            Log.w(TAG, "no player on this device; leaving the playback to the page")
-            web.evaluateJavascript("window.__hybridFailed && window.__hybridFailed()", null)
+        if (mediaPlayer == null) {
+            fail("This build has no player.")
             return
         }
-        val target = if (url.startsWith("http")) android.net.Uri.parse(url) else android.net.Uri.fromFile(File(url))
-        val media = Media(libVlc, target).apply {
-            setHWDecoderEnabled(true, false)
+        pending = Pending(url, subtitle, startMs, title)
+        start(software = false)
+    }
+
+    /**
+     * The library is 10-bit HEVC and phones disagree about whose job decoding it
+     * is. The hardware decoder is tried first because it is the one that keeps a
+     * 1080p episode cool; when it refuses, the same media is opened again with
+     * avcodec's own decoder, which is slower and plays the file.
+     */
+    private fun start(software: Boolean) {
+        val player = mediaPlayer ?: return
+        val job = pending ?: return
+        val target = if (job.url.startsWith("http")) android.net.Uri.parse(job.url)
+        else android.net.Uri.fromFile(File(job.url))
+        val media = Media(libVlc ?: return, target).apply {
+            setHWDecoderEnabled(!software, false)
+            if (software) addOption(":avcodec-hw=none")
             addOption(":network-caching=3000")
-            if (startMs > 1000) addOption(":start-time=${startMs / 1000}")
-            if (subtitle.isNotEmpty()) {
-                addOption(":sub-file=$subtitle")
+            if (job.startMs > 1000) addOption(":start-time=${job.startMs / 1000}")
+            if (job.subtitle.isNotEmpty()) {
+                addOption(":sub-file=${job.subtitle}")
                 addOption(":sub-autodetect-file=1")
             }
-            if (title.isNotEmpty()) addOption(":meta-title=$title")
+            if (job.title.isNotEmpty()) addOption(":meta-title=${job.title}")
         }
-        Log.i(TAG, "playing $url")
+        onSoftwareDecoder = software
+        note("${nameOf(job.url)} on the ${if (software) "software" else "hardware"} decoder")
         player.media = media
         media.release()
         player.play()
     }
+
+    /** Says on screen what actually happened, since this phone's logcat says nothing. */
+    private fun fail(reason: String) {
+        note(reason)
+        if (!::web.isInitialized) return
+        val text = (reason + " (" + traced() + ")")
+            .replace("\\", "\\\\").replace("'", "\\'").take(400)
+        web.post { runCatching { web.evaluateJavascript("window.__hybridFailed && window.__hybridFailed('$text')", null) } }
+    }
+
+    private fun traced(): String = synchronized(trace) { trace.joinToString(" · ") }
 
     /**
      * The site's own Download button, answered here instead of by the browser, so
@@ -388,14 +450,16 @@ class MainActivity : ComponentActivity() {
 
             player.duration = function () { return seriesHost.durationMs() / 1000; };
 
-            window.__hybridFailed = function () {
+            window.__hybridFailed = function (reason) {
+              var said = (reason || 'The player could not open this file.');
+              try { said += ' — ' + seriesHost.status(); } catch (e) {}
               var note = document.getElementById('seriesNoPlayer');
-              if (note) return;
+              if (note) { note.textContent = said; return; }
               note = document.createElement('p');
               note.id = 'seriesNoPlayer';
               note.style.cssText = 'position:absolute;inset:auto 0 40% 0;text-align:center;color:#a5a5a5;' +
                 'font:600 15px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;z-index:50';
-              note.textContent = 'This phone has no decoder for this file.';
+              note.textContent = said;
               (document.querySelector('.video-container') || document.body).appendChild(note);
             };
 
