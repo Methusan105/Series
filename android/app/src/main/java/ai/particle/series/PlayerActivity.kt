@@ -72,6 +72,18 @@ class PlayerActivity : ComponentActivity() {
 
         root = FrameLayout(this).apply { setBackgroundColor(Ui.BG) }
 
+        // The software surface is created first and never hidden, so it has a
+        // surface from the moment the window exists. The GPU view is drawn over
+        // it and covers it completely, so nothing of it shows until a file needs
+        // it — at which point the GPU view goes away and the picture is already
+        // running underneath.
+        softwareView = VLCVideoLayout(this)
+        root.addView(softwareView, FrameLayout.LayoutParams(-1, -1))
+        software = SoftwareEngine.create(this, softwareView) { reason ->
+            titleView.text = reason
+            note(reason)
+        }
+
         gpuView = PlayerView(this).apply {
             useController = false
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -80,9 +92,6 @@ class PlayerActivity : ComponentActivity() {
             setKeepContentOnPlayerReset(true)
         }
         root.addView(gpuView, FrameLayout.LayoutParams(-1, -1))
-
-        softwareView = VLCVideoLayout(this).apply { visibility = View.GONE }
-        root.addView(softwareView, FrameLayout.LayoutParams(-1, -1))
 
         buildChrome()
         open()
@@ -146,7 +155,6 @@ class PlayerActivity : ComponentActivity() {
         engine = GpuEngine(this, gpuView) { error -> onGpuFailure(error, source, track, at) }
             .also {
                 gpuView.visibility = View.VISIBLE
-                softwareView.visibility = View.GONE
                 it.open(source, track, at)
                 it.captions(captionsWanted)
                 it.speed(speedWanted)
@@ -171,7 +179,6 @@ class PlayerActivity : ComponentActivity() {
         engine?.release()
         engine = null
         gpuView.visibility = View.GONE
-        softwareView.visibility = View.VISIBLE
 
         val made = software ?: SoftwareEngine.create(this, softwareView) { reason ->
             titleView.text = reason
@@ -184,6 +191,7 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         made.open(source, track, where)
+        note("software surface attached: ${softwareView.width}x${softwareView.height}")
         made.captions(captionsWanted)
         made.speed(speedWanted)
         engine = made
