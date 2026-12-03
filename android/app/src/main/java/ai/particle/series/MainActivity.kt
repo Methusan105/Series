@@ -183,7 +183,11 @@ private fun LibraryScreen(
 ) {
     when {
         shows == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
-        shows.isEmpty() -> Column(Modifier.fillMaxSize().padding(24.dp), Alignment.CenterHorizontally) {
+        shows.isEmpty() -> Column(
+            Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text("No library yet", style = MaterialTheme.typography.titleMedium)
             Text(failure ?: "library.json could not be read", style = MaterialTheme.typography.bodySmall)
         }
