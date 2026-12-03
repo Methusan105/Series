@@ -79,12 +79,15 @@ class PlayerActivity : ComponentActivity() {
         }
         root.addView(view, FrameLayout.LayoutParams(-1, -1))
 
-        player = ExoPlayer.Builder(this).build().apply {
-            setEnableDecoderFallback(true)
+        // Decoder fallback lives on the renderers factory, not the player: HEVC is
+        // the only codec the library uses, so a device that refuses one decoder
+        // gets the next before the file is called unplayable.
+        val renderers = androidx.media3.exoplayer.DefaultRenderersFactory(this)
+            .setEnableDecoderFallback(true)
+        player = ExoPlayer.Builder(this, renderers).build().apply {
             playWhenReady = true
             addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    playButton.text = if (isPlaying) PAUSE else PLAY
                     if (isPlaying) arm() else controls.visibility = View.VISIBLE
                 }
 
@@ -281,6 +284,7 @@ class PlayerActivity : ComponentActivity() {
             val duration = player.duration.coerceAtLeast(0L)
             if (duration > 0) {
                 val at = player.currentPosition
+                playButton.text = if (player.isPlaying) PAUSE else PLAY
                 scrub.progress = (at * 1000 / duration).toInt()
                 clock.text = Ui.time(at / 1000) + " / " + Ui.time(duration / 1000)
                 if (at - lastSaved > 10_000) {
