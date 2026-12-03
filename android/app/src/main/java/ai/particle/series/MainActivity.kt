@@ -275,7 +275,7 @@ class MainActivity : ComponentActivity() {
         val asset = java.net.URLDecoder.decode(url.substringAfterLast('/'), "UTF-8").substringBefore('?')
         val fromTitle = Regex("(.+?)\\s*[—-]\\s*S(\\d{2})E(\\d{2})").find(pageTitle)
         val show = fromTitle?.groupValues?.get(1)?.trim()
-            ?: asset.substringBefore(Regex("[Ss]\\d{2}[Ee]\\d{2}")).trimEnd('.', ' ', '-')
+            ?: asset.split(Regex("[Ss]\\d{2}[Ee]\\d{2}")).first().trimEnd('.', ' ', '-')
         val season = fromTitle?.groupValues?.get(2)?.toIntOrNull()
             ?: Regex("[Ss](\\d{2})").find(asset)?.groupValues?.get(1)?.toIntOrNull()
             ?: 1
