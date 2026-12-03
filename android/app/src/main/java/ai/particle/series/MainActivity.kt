@@ -1,261 +1,276 @@
 package ai.particle.series
 
 import android.annotation.SuppressLint
-import android.content.Intent
-import android.graphics.Typeface
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
-import android.view.Gravity
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
-import android.widget.EditText
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
+import android.view.WindowManager
+import android.webkit.ConsoleMessage
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
-import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
-import coil.load
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.videolan.libvlc.LibVLC
+import org.videolan.libvlc.Media
+import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
 
 /**
- * The library, drawn natively: the site's palette, its rounded glass cards and its
- * wording, but every row is a view the app owns rather than a page in a web
- * engine. Three levels — shows, then their seasons, then the episodes of a season
- * — with the system back button walking back up them, and a fourth that shows only
- * what is already on the phone.
+ * The site is the app, so what you see is the site: its pages, its video.js
+ * controls, its subtitle menu, its sign-in field for the gist token.
+ *
+ * What the site cannot do on a phone is decode the picture. The library is
+ * 10-bit HEVC and a WebView has no decoder for it, so the picture is drawn
+ * outside the page: libVLC decodes into a surface sitting under the video
+ * element, the page is made transparent over it, and one clock keeps the two
+ * together — video.js drives play, pause and seek, VLC drives the progress bar.
+ *
+ * The player is optional on purpose. libVLC's own constructor calls
+ * System.exit(1) when its native library will not load, which on a device with
+ * no matching ABI is an app that dies on launch and leaves a black window. The
+ * shell therefore proves the library loads before it builds a player, and the
+ * site alone is what you get when it does not.
  */
 class MainActivity : ComponentActivity() {
 
-    private lateinit var rows: RecyclerView
-    private lateinit var status: TextView
-    private lateinit var spinner: ProgressBar
-    private lateinit var adapter: Rows
+    private var libVlc: LibVLC? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private lateinit var surface: VLCVideoLayout
+    private lateinit var web: WebView
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var downloadsVisible = false
+    private var pageTitle = ""
+    private var pageSubtitle = ""
+    private var rect = intArrayOf(0, 0, 1, 1)
+    private var pending: Pending? = null
+    private var onSoftwareDecoder = false
+    private val trace = ArrayDeque<String>()
+    private var playerProblem: String? = null
 
-    private var shows: List<Show> = emptyList()
-    private var saved: List<File> = emptyList()
-    private var route: Route = Route.Shows
-
-    /** Where the list is standing, and what it is listing because of it. */
-    sealed class Route {
-        object Shows : Route()
-        object Offline : Route()
-        data class Seasons(val show: Show) : Route()
-        data class Episodes(val show: Show, val season: Season) : Route()
-    }
-
+    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Ui.BG
-        window.navigationBarColor = Ui.BG
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Ui.BG)
-        }
-        root.addView(header())
+        val container = android.widget.FrameLayout(this)
+        container.setBackgroundColor(Color.BLACK)
 
-        spinner = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            isIndeterminate = true
-            indeterminateTintList = android.content.res.ColorStateList.valueOf(Ui.ACCENT)
-            visibility = View.VISIBLE
-        }
-        root.addView(spinner, LinearLayout.LayoutParams(-1, Ui.dp(this, 2f)))
+        surface = VLCVideoLayout(this)
+        // Full size before the views are attached: libVLC builds its video output
+        // from the surface it is handed, and a zero-sized one is a player with no
+        // picture. The rectangle is narrowed to the video element once the page
+        // reports where that element sits.
+        container.addView(surface, android.widget.FrameLayout.LayoutParams(-1, -1))
+        // Visible from the first frame on purpose. A SurfaceView set INVISIBLE
+        // never creates its surface, and libVLC handed a surface that does not
+        // exist reports EncounteredError — which reads as 'no decoder' when the
+        // phone has one. Hidden means shrunk, never INVISIBLE.
 
-        status = Ui.label(this, "", 14f, Ui.MUTED).apply {
-            gravity = Gravity.CENTER
-            setPadding(
-                Ui.dp(this@MainActivity, 28f), Ui.dp(this@MainActivity, 48f),
-                Ui.dp(this@MainActivity, 28f), 0,
-            )
-            visibility = View.GONE
-        }
-        root.addView(status)
-
-        rows = RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(this@MainActivity)
-            setBackgroundColor(Ui.BG)
-            setPadding(
-                Ui.dp(this@MainActivity, 16f), Ui.dp(this@MainActivity, 8f),
-                Ui.dp(this@MainActivity, 16f), Ui.dp(this@MainActivity, 24f),
-            )
-            clipToPadding = false
-        }
-        adapter = Rows()
-        rows.adapter = adapter
-        root.addView(rows, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        setContentView(root)
-
-        // An episode named in the launch intent opens straight away, so the player
-        // can be driven over adb when there is no hand on the screen.
-        val asked = intent?.getStringExtra("show")
-        if (!asked.isNullOrBlank() && intent.hasExtra("episode")) {
-            startActivity(
-                Intent(this, PlayerActivity::class.java)
-                    .putExtra("show", asked)
-                    .putExtra("season", intent.getIntExtra("season", 1))
-                    .putExtra("episode", intent.getIntExtra("episode", 1))
-            )
-        }
-        load()
-    }
-
-    private fun header(): View {
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(
-                Ui.dp(this@MainActivity, 20f), Ui.dp(this@MainActivity, 16f),
-                Ui.dp(this@MainActivity, 20f), Ui.dp(this@MainActivity, 6f),
-            )
-        }
-        header.addView(Ui.label(this, "Series", 26f).apply {
-            typeface = Typeface.DEFAULT_BOLD
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-
-        header.addView(pill(if (route is Route.Offline) "☰ Library" else "⤓ Offline") {
-            route = if (route is Route.Offline) Route.Shows else Route.Offline
-            saved = Downloads.list(this@MainActivity)
-            refresh()
-        })
-        header.addView(pill("◎ Sign in") { signIn() })
-        return header
-    }
-
-    private fun pill(text: String, onClick: () -> Unit): TextView =
-        Ui.label(this, text, 13f).apply {
-            background = Ui.pill(this@MainActivity)
-            setPadding(
-                Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 8f),
-                Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 8f),
-            )
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                marginStart = Ui.dp(this@MainActivity, 8f)
+        if (startPlayer()) {
+            surface.post {
+                runCatching { mediaPlayer?.attachViews(surface, null, false, false) }
+                    .onFailure { Log.e(TAG, "could not attach the video surface: ${it.message}") }
             }
-            setOnClickListener { onClick() }
         }
 
-    private fun load() {
-        spinner.visibility = View.VISIBLE
-        status.visibility = View.GONE
-        lifecycleScope.launch {
-            runCatching { Library.load(this@MainActivity) }
-                .onSuccess {
-                    shows = it
-                    saved = Downloads.list(this@MainActivity)
-                    spinner.visibility = View.GONE
-                    route = Route.Shows
-                    refresh()
-                    log("library: ${shows.size} shows, ${saved.size} downloaded")
+        web = WebView(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.loadsImagesAutomatically = true
+            settings.userAgentString = settings.userAgentString + " SeriesApp"
+            addJavascriptInterface(Bridge(), "seriesHost")
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) {
+                    downloadsVisible = false
+                    view.evaluateJavascript(HYBRID_SCRIPT, null)
+                    view.evaluateJavascript(PROBE_SCRIPT) { report ->
+                        Log.i(TAG, "page ready: $report")
+                    }
                 }
-                .onFailure {
-                    spinner.visibility = View.GONE
-                    status.visibility = View.VISIBLE
-                    status.text = "The library did not load — ${it.message}\n\nTap here to try again."
-                    status.setOnClickListener { load() }
-                    log("library failed: ${it.message}")
+
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (!request.isForMainFrame) return
+                    Log.e(TAG, "the page did not load: ${error.errorCode} ${error.description} (${request.url})")
+                    showDownloads("No network — showing what is on this phone.")
                 }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                    Log.i(TAG, "page: ${message.message()} (${message.sourceId()}:${message.lineNumber()})")
+                    return true
+                }
+            }
+            setDownloadListener { downloadUrl, _, _, mimeType, _ ->
+                startDownload(downloadUrl, mimeType)
+            }
         }
+        container.addView(web, android.widget.FrameLayout.LayoutParams(-1, -1))
+        setContentView(container)
+
+        web.loadUrl(SITE)
     }
 
-    private fun refresh() {
-        adapter.notifyDataSetChanged()
-        val count = adapter.itemCount
-        status.visibility = if (count == 0) View.VISIBLE else View.GONE
-        if (count > 0) return
-        status.text = when (val current = route) {
-            is Route.Shows -> "The library is empty."
-            is Route.Offline -> "Nothing on the phone yet. Open an episode and press ⬇ to keep it."
-            is Route.Seasons -> "${current.show.title} has no seasons yet."
-            is Route.Episodes -> "Season ${current.season.season} has no episodes yet."
+    /**
+     * True when libVLC can decode here. Loading the native library first is the
+     * whole point: it either loads, or it throws something this can catch instead
+     * of letting the player take the process down with it.
+     */
+    private fun startPlayer(): Boolean {
+        val loadError = runCatching { System.loadLibrary("vlcjni") }.exceptionOrNull()
+        if (loadError != null) {
+            playerProblem = loadError::class.java.simpleName + ": " + (loadError.message ?: "no message")
+            note("libvlcjni would not load — $playerProblem")
+            return false
         }
-    }
-
-    override fun onBackPressed() {
-        when (val current = route) {
-            is Route.Episodes -> {
-                route = Route.Seasons(current.show)
-                refresh()
-            }
-            is Route.Seasons -> {
-                route = Route.Shows
-                refresh()
-            }
-            is Route.Offline -> {
-                route = Route.Shows
-                refresh()
-            }
-            is Route.Shows -> super.onBackPressed()
-        }
-    }
-
-    private fun signIn() {
-        val settings = Progress.settings(this)
-        val holder = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(
-                Ui.dp(this@MainActivity, 24f), Ui.dp(this@MainActivity, 8f),
-                Ui.dp(this@MainActivity, 24f), 0,
-            )
-        }
-        holder.addView(Ui.label(
-            this,
-            "Progress is kept in your gist, the same one the site writes. Paste the token once.",
-            12f, Ui.MUTED,
-        ).apply { setPadding(0, 0, 0, Ui.dp(this@MainActivity, 12f)) })
-
-        val gist = textField(holder, "Gist id", settings.gistId)
-        val user = textField(holder, "GitHub name", settings.username)
-        val token = textField(holder, "Token with gist scope", settings.token)
-
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Sign in")
-            .setView(holder)
-            .setPositiveButton("Save") { _, _ ->
-                Progress.saveSettings(
-                    this,
-                    GistSettings(
-                        username = user.text.toString().trim(),
-                        gistId = gist.text.toString().trim(),
-                        token = token.text.toString().trim(),
-                    ),
-                )
-                log("settings saved for ${user.text}")
-                lifecycleScope.launch {
-                    runCatching { Progress.pull(this@MainActivity) }
-                        .onSuccess {
-                            refresh()
-                            toast("Progress pulled from the gist.")
+        return runCatching {
+            val vlc = LibVLC(this, arrayListOf("--no-drop-late-frames", "--no-skip-frames", "--audio-time-stretch"))
+            val player = MediaPlayer(vlc)
+            player.setEventListener { event ->
+                when (event.type) {
+                    MediaPlayer.Event.Playing -> note("playing")
+                    MediaPlayer.Event.EndReached -> note("reached the end")
+                    MediaPlayer.Event.EncounteredError -> {
+                        if (!onSoftwareDecoder) {
+                            note("the hardware decoder refused it; opening it again in software")
+                            web.post { start(software = true) }
+                        } else {
+                            fail("VLC could not decode this file, hardware or software.")
                         }
-                        .onFailure { toast("Could not pull progress: ${it.message}") }
+                    }
+                    MediaPlayer.Event.Vout -> note("video output ${event.voutCount} on")
                 }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+            libVlc = vlc
+            mediaPlayer = player
+            true
+        }.onFailure {
+            playerProblem = it::class.java.simpleName + ": " + (it.message ?: "no message")
+            note("the player would not start — $playerProblem")
+        }.getOrDefault(false)
     }
 
-    private fun textField(holder: LinearLayout, hint: String, value: String): EditText {
-        holder.addView(Ui.label(this, hint, 12f, Ui.MUTED).apply {
-            setPadding(0, Ui.dp(this@MainActivity, 10f), 0, Ui.dp(this@MainActivity, 2f))
-        })
-        val input = EditText(this).apply {
-            setText(value)
-            setTextColor(Ui.TEXT)
-            textSize = 14f
-            setSingleLine(true)
+    override fun onDestroy() {
+        scope.cancel()
+        mediaPlayer?.let { it.stop(); it.release() }
+        libVlc?.release()
+        super.onDestroy()
+    }
+
+    /** The page calls these; every one of them lands on the UI thread. */
+    inner class Bridge {
+        @JavascriptInterface
+        fun play(url: String, subtitle: String, startMs: Long, title: String) {
+            runOnUiThread { playSource(url, subtitle, startMs, title) }
         }
-        holder.addView(input)
-        return input
+
+        @JavascriptInterface
+        fun playFile(path: String, subtitle: String, title: String) {
+            runOnUiThread { playSource(path, subtitle, 0L, title) }
+        }
+
+        @JavascriptInterface
+        fun setPaused(paused: Boolean) {
+            runOnUiThread { mediaPlayer?.let { if (paused) it.pause() else it.play() } }
+        }
+
+        @JavascriptInterface
+        fun seek(ms: Long) {
+            runOnUiThread { mediaPlayer?.time = ms.coerceAtLeast(0L) }
+        }
+
+        @JavascriptInterface
+        fun positionMs(): Long = mediaPlayer?.time?.coerceAtLeast(0L) ?: 0L
+
+        @JavascriptInterface
+        fun durationMs(): Long = mediaPlayer?.length?.coerceAtLeast(0L) ?: 0L
+
+        @JavascriptInterface
+        fun isPlaying(): Boolean = mediaPlayer?.isPlaying == true
+
+        @JavascriptInterface
+        fun hasPlayer(): Boolean = mediaPlayer != null
+
+        @JavascriptInterface
+        fun setRect(left: Int, top: Int, width: Int, height: Int) {
+            runOnUiThread {
+                rect = intArrayOf(left, top, width, height)
+                place(left, top, width, height)
+            }
+        }
+
+        @JavascriptInterface
+        fun setVideoVisible(visible: Boolean) {
+            runOnUiThread {
+                if (visible) place(rect[0], rect[1], rect[2], rect[3])
+                else place(0, 0, 1, 1)
+            }
+        }
+
+        @JavascriptInterface
+        fun openDownloads(reason: String) {
+            runOnUiThread { showDownloads(reason) }
+        }
+
+        @JavascriptInterface
+        fun openSite() {
+            runOnUiThread { web.loadUrl(SITE) }
+        }
+
+        @JavascriptInterface
+        fun pageInfo(title: String, videoUrl: String, subtitleUrl: String) {
+            pageTitle = title
+            pageSubtitle = subtitleUrl
+        }
+
+        @JavascriptInterface
+        fun deleteFile(path: String): Boolean {
+            val file = File(path)
+            val removed = file.delete()
+            File(file.parentFile, file.nameWithoutExtension + ".vtt").delete()
+            Log.i(TAG, "delete $path: $removed")
+            return removed
+        }
+
+        @JavascriptInterface
+        fun status(): String = traced()
+
+        @JavascriptInterface
+        fun log(message: String) {
+            Log.d(TAG, "page: $message")
+        }
     }
 
-    private fun toast(message: String) =
-        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
-
-    private fun log(line: String) {
-        android.util.Log.i("Series", line)
+    /**
+     * The last few lines the app lived through. They go to a file as well as to
+     * logcat: this phone returns nothing at all from logcat, and a screen cannot
+     * be read remotely, so the file is the only channel that reaches whoever is
+     * looking.
+     */
+    private fun note(line: String) {
+        synchronized(trace) {
+            trace.addLast(line)
+            while (trace.size > 6) trace.removeFirst()
+        }
+        Log.i(TAG, line)
         runCatching {
             val folder = getExternalFilesDir(null) ?: filesDir
             folder.mkdirs()
@@ -263,170 +278,242 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun play(show: Show, season: Season, episode: Episode) {
-        startActivity(
-            Intent(this, PlayerActivity::class.java)
-                .putExtra("show", show.title)
-                .putExtra("season", season.season)
-                .putExtra("episode", episode.episode)
-        )
+    /** Shrunk rather than hidden: the surface has to outlive every rectangle change. */
+    private fun place(left: Int, top: Int, width: Int, height: Int) {
+        val density = resources.displayMetrics.density
+        val params = surface.layoutParams
+        params.width = (width * density).toInt().coerceAtLeast(1)
+        params.height = (height * density).toInt().coerceAtLeast(1)
+        surface.layoutParams = params
+        surface.x = left * density
+        surface.y = top * density
     }
 
-    private inner class Rows : RecyclerView.Adapter<Rows.Holder>() {
+    private fun nameOf(url: String): String = url.substringAfterLast('/').substringBefore('?')
 
-        inner class Holder(val row: LinearLayout) : RecyclerView.ViewHolder(row)
+    private data class Pending(val url: String, val subtitle: String, val startMs: Long, val title: String)
 
-        override fun getItemCount(): Int = when (val current = route) {
-            is Route.Shows -> shows.size
-            is Route.Seasons -> current.show.seasons.size
-            is Route.Episodes -> current.season.episodes.size
-            is Route.Offline -> saved.size
+    private fun playSource(url: String, subtitle: String, startMs: Long, title: String) {
+        if (mediaPlayer == null) {
+            fail("This build has no player — " + (playerProblem ?: "no reason was recorded"))
+            return
         }
+        pending = Pending(url, subtitle, startMs, title)
+        start(software = false)
+    }
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
-            val row = LinearLayout(parent.context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = Ui.surface(parent.context)
-                setPadding(
-                    Ui.dp(parent.context, 12f), Ui.dp(parent.context, 12f),
-                    Ui.dp(parent.context, 16f), Ui.dp(parent.context, 12f),
-                )
-                layoutParams = RecyclerView.LayoutParams(-1, -2).apply {
-                    bottomMargin = Ui.dp(parent.context, 10f)
+    /**
+     * The library is 10-bit HEVC and phones disagree about whose job decoding it
+     * is. The hardware decoder is tried first because it is the one that keeps a
+     * 1080p episode cool; when it refuses, the same media is opened again with
+     * avcodec's own decoder, which is slower and plays the file.
+     */
+    private fun start(software: Boolean) {
+        val player = mediaPlayer ?: return
+        val job = pending ?: return
+        val target = if (job.url.startsWith("http")) android.net.Uri.parse(job.url)
+        else android.net.Uri.fromFile(File(job.url))
+        val media = Media(libVlc ?: return, target).apply {
+            setHWDecoderEnabled(!software, false)
+            if (software) addOption(":avcodec-hw=none")
+            addOption(":network-caching=3000")
+            if (job.startMs > 1000) addOption(":start-time=${job.startMs / 1000}")
+            if (job.subtitle.isNotEmpty()) {
+                addOption(":sub-file=${job.subtitle}")
+                addOption(":sub-autodetect-file=1")
+            }
+            if (job.title.isNotEmpty()) addOption(":meta-title=${job.title}")
+        }
+        onSoftwareDecoder = software
+        note("${nameOf(job.url)} on the ${if (software) "software" else "hardware"} decoder")
+        player.media = media
+        media.release()
+        player.play()
+    }
+
+    /** Says on screen what actually happened, since this phone's logcat says nothing. */
+    private fun fail(reason: String) {
+        note(reason)
+        if (!::web.isInitialized) return
+        val text = (reason + " (" + traced() + ")")
+            .replace("\\", "\\\\").replace("'", "\\'").take(400)
+        web.post { runCatching { web.evaluateJavascript("window.__hybridFailed && window.__hybridFailed('$text')", null) } }
+    }
+
+    private fun traced(): String = synchronized(trace) { trace.joinToString(" · ") }
+
+    /**
+     * The site's own Download button, answered here instead of by the browser, so
+     * the file lands in this app's storage with its subtitle beside it and shows
+     * up in the offline list rather than in a downloads folder nobody looks in.
+     */
+    private fun startDownload(url: String, mimeType: String?) {
+        Log.i(TAG, "downloading $url")
+        val asset = java.net.URLDecoder.decode(url.substringAfterLast('/'), "UTF-8").substringBefore('?')
+        val fromTitle = Regex("(.+?)\\s*[—-]\\s*S(\\d{2})E(\\d{2})").find(pageTitle)
+        val show = fromTitle?.groupValues?.get(1)?.trim()
+            ?: asset.split(Regex("[Ss]\\d{2}[Ee]\\d{2}")).first().trimEnd('.', ' ', '-')
+        val season = fromTitle?.groupValues?.get(2)?.toIntOrNull()
+            ?: Regex("[Ss](\\d{2})").find(asset)?.groupValues?.get(1)?.toIntOrNull()
+            ?: 1
+        val episode = fromTitle?.groupValues?.get(3)?.toIntOrNull()
+            ?: Regex("[Ee](\\d{2})").find(asset)?.groupValues?.get(1)?.toIntOrNull()
+            ?: 0
+        val subtitle = pageSubtitle.takeIf { it.isNotBlank() && it.startsWith("http") } ?: ""
+        val entry = Episode(episode, "", listOf(url), subtitle)
+
+        scope.launch {
+            notify("Downloading $asset", 0, true)
+            runCatching {
+                Downloads.fetch(this@MainActivity, show.ifBlank { "Series" }, season, entry) { progress ->
+                    notify("Downloading $asset", (progress * 100).toInt(), true)
                 }
-            }
-            return Holder(row)
-        }
-
-        override fun onBindViewHolder(holder: Holder, position: Int) {
-            val row = holder.row
-            row.removeAllViews()
-            row.setOnClickListener(null)
-            when (val current = route) {
-                is Route.Shows -> bindShow(row, shows.getOrNull(position) ?: return)
-                is Route.Seasons -> bindSeason(row, current.show, current.show.seasons.getOrNull(position) ?: return)
-                is Route.Episodes -> bindEpisode(
-                    row, current.show, current.season, current.season.episodes.getOrNull(position) ?: return
-                )
-                is Route.Offline -> bindSaved(row, saved.getOrNull(position) ?: return)
+            }.onSuccess { file ->
+                notify("Downloaded $asset", 100, false)
+                Log.i(TAG, "saved ${file.absolutePath} (${file.length()} bytes)")
+            }.onFailure {
+                notify("Download failed: $asset", 0, false)
+                Log.e(TAG, "download failed: ${it.message}")
             }
         }
+    }
 
-        private fun bindShow(row: LinearLayout, show: Show) {
-            val poster = ImageView(row.context).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                setBackgroundColor(Ui.PANEL)
-                show.poster?.let { load(it) }
-            }
-            row.addView(poster, LinearLayout.LayoutParams(
-                Ui.dp(row.context, 62f), Ui.dp(row.context, 92f)
-            ))
-
-            val text = LinearLayout(row.context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(Ui.dp(row.context, 16f), 0, 0, 0)
-            }
-            text.addView(Ui.label(row.context, show.title, 16f).apply {
-                typeface = Typeface.DEFAULT_BOLD
-            })
-            val episodes = show.seasons.sumOf { it.episodes.size }
-            text.addView(Ui.label(
-                row.context,
-                "${show.seasons.size} seasons · $episodes episodes",
-                12f, Ui.MUTED,
-            ).apply { setPadding(0, Ui.dp(row.context, 6f), 0, 0) })
-            row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(Ui.label(row.context, "›", 20f, Ui.MUTED))
-
-            row.setOnClickListener {
-                route = Route.Seasons(show)
-                refresh()
-            }
+    private fun showDownloads(reason: String) {
+        downloadsVisible = true
+        val items = Downloads.list(this).map { file ->
+            val subtitle = File(file.parentFile, file.nameWithoutExtension + ".vtt")
+            Triple(file, file.nameWithoutExtension, if (subtitle.exists()) subtitle.path else "")
         }
+        web.loadDataWithBaseURL(SITE_ROOT, OfflinePage.html(this, items, reason), "text/html", "utf-8", null)
+    }
 
-        private fun bindSeason(row: LinearLayout, show: Show, season: Season) {
-            val text = LinearLayout(row.context).apply { orientation = LinearLayout.VERTICAL }
-            text.addView(Ui.label(row.context, "Season ${season.season}", 16f).apply {
-                typeface = Typeface.DEFAULT_BOLD
-            })
-            text.addView(Ui.label(row.context, "${season.episodes.size} episodes", 12f, Ui.MUTED).apply {
-                setPadding(0, Ui.dp(row.context, 6f), 0, 0)
-            })
-            row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(Ui.label(row.context, "›", 20f, Ui.MUTED))
-            row.setOnClickListener {
-                route = Route.Episodes(show, season)
-                refresh()
-            }
+    private fun notify(title: String, percent: Int, ongoing: Boolean) {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW)
+            )
         }
+        val notification = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title)
+            .setOnlyAlertOnce(true)
+            .setOngoing(ongoing)
+            .apply { if (ongoing) setProgress(100, percent, false) }
+            .build()
+        // A notification needs POST_NOTIFICATIONS on 33+, and a download that
+        // finished is worth saying out loud even when the shade refused it.
+        runCatching { manager.notify(CHANNEL.hashCode(), notification) }
+        if (!ongoing) android.widget.Toast.makeText(this, title, android.widget.Toast.LENGTH_SHORT).show()
+    }
 
-        private fun bindEpisode(row: LinearLayout, show: Show, season: Season, episode: Episode) {
-            val text = LinearLayout(row.context).apply { orientation = LinearLayout.VERTICAL }
-            text.addView(Ui.label(row.context, "S%02dE%02d".format(season.season, episode.episode), 15f).apply {
-                typeface = Typeface.DEFAULT_BOLD
-            })
+    private companion object {
+        const val TAG = "Series"
+        const val CHANNEL = "downloads"
+        const val SITE = "https://methusan105.github.io/Series/index.html"
+        const val SITE_ROOT = "https://methusan105.github.io/Series/"
+        const val SUBS = "https://raw.githubusercontent.com/Methusan105/Series/main"
 
-            val at = Progress.secondsFor(row.context, episode.page)
-            val length = Progress.durationFor(row.context, episode.page)
-            val line = when {
-                at != null && length != null && length > 0 ->
-                    "resumes at ${Ui.time(at.toLong())} · ${"%.0f".format(at / length * 100)}%"
-                at != null -> "resumes at ${Ui.time(at.toLong())}"
-                else -> "not started"
+        /**
+         * Handed to every page the shell loads. It hides the element the WebView
+         * would draw into, makes the page transparent so the surface underneath is
+         * what you see, and keeps the page's clock and VLC's in step.
+         */
+        val HYBRID_SCRIPT = """
+        (function () {
+          if (window.__hybrid) return; window.__hybrid = true;
+
+          var style = document.createElement('style');
+          style.textContent = [
+            '.vjs-tech { opacity: 0 !important; }',
+            '.video-js, .video-container, #my-video, .player { background: transparent !important; }',
+            '#sourceError { display: none !important; }',
+            'body.offline-card { background: #000 !important; }'
+          ].join(' ');
+          document.head && document.head.appendChild(style);
+
+          function chip(text, onClick) {
+            var el = document.createElement('button');
+            el.textContent = text;
+            el.style.cssText = 'position:fixed;right:16px;bottom:88px;z-index:2147483647;padding:12px 18px;' +
+              'border:1px solid rgba(255,255,255,0.18);border-radius:999px;background:rgba(20,20,20,0.92);' +
+              'color:#e5e5e5;font:600 14px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;';
+            el.onclick = onClick;
+            document.body.appendChild(el);
+            return el;
+          }
+
+          function attach() {
+            var video = document.getElementById('my-video');
+            var player = window.player;
+            if (!video || !player) return setTimeout(attach, 200);
+
+            if (!document.getElementById('seriesDownloadsChip')) {
+              var el = chip('Downloads', function () { seriesHost.openDownloads(''); });
+              el.id = 'seriesDownloadsChip';
             }
-            text.addView(Ui.label(row.context, line, 12f, if (at != null) Ui.ACCENT else Ui.MUTED).apply {
-                setPadding(0, Ui.dp(row.context, 6f), 0, 0)
-            })
 
-            if (at != null && length != null && length > 0) {
-                text.addView(ProgressBar(row.context, null, android.R.attr.progressBarStyleHorizontal).apply {
-                    max = 1000
-                    progress = (at / length * 1000).toInt().coerceIn(0, 1000)
-                    progressTintList = android.content.res.ColorStateList.valueOf(Ui.ACCENT)
-                    progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x22FFFFFF)
-                    layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(row.context, 3f)).apply {
-                        topMargin = Ui.dp(row.context, 8f)
-                    }
-                })
-            }
-            row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
+            var source = (video.querySelector('source') || {}).src || '';
+            var track = (video.querySelector('track') || {}).src || '';
+            var start = Math.round((video.currentTime || 0) * 1000);
+            seriesHost.pageInfo(document.title || '', source, track);
+            if (source) seriesHost.play(source, track, start, document.title);
 
-            val kept = Downloads.isDownloaded(row.context, show.title, season.season, episode)
-            row.addView(Ui.label(row.context, if (kept) "✓" else "▸", 18f, if (kept) Ui.ACCENT else Ui.MUTED))
-            row.setOnClickListener { play(show, season, episode) }
-        }
+            player.on('play', function () { seriesHost.setPaused(false); });
+            player.on('pause', function () { seriesHost.setPaused(true); });
+            player.on('seeking', function () { seriesHost.seek(Math.round(player.currentTime() * 1000)); });
 
-        private fun bindSaved(row: LinearLayout, file: File) {
-            val text = LinearLayout(row.context).apply { orientation = LinearLayout.VERTICAL }
-            text.addView(Ui.label(row.context, Downloads.titleOf(file), 15f).apply {
-                typeface = Typeface.DEFAULT_BOLD
-            })
-            text.addView(Ui.label(row.context, Ui.size(file.length()), 12f, Ui.MUTED).apply {
-                setPadding(0, Ui.dp(row.context, 6f), 0, 0)
-            })
-            row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
+            player.duration = function () { return seriesHost.durationMs() / 1000; };
 
-            val remove = Ui.label(row.context, "✕", 16f, Ui.MUTED).apply {
-                setPadding(Ui.dp(row.context, 16f), Ui.dp(row.context, 8f), Ui.dp(row.context, 4f), Ui.dp(row.context, 8f))
-                setOnClickListener {
-                    val gone = file.delete()
-                    File(file.parentFile, file.nameWithoutExtension + ".vtt").delete()
-                    saved = Downloads.list(this@MainActivity)
-                    refresh()
-                    toast(if (gone) "Deleted ${file.name}" else "Could not delete ${file.name}")
-                    log("delete ${file.name}: $gone")
-                }
-            }
-            row.addView(remove)
-            row.setOnClickListener {
-                val parsed = Progress.parseDownloaded(shows, file)
-                if (parsed == null) {
-                    toast("That file is not in the library any more.")
-                    return@setOnClickListener
-                }
-                play(parsed.first, parsed.second, parsed.third)
-            }
-        }
+            window.__hybridFailed = function (reason) {
+              var said = (reason || 'The player could not open this file.');
+              try { said += ' — ' + seriesHost.status(); } catch (e) {}
+              var note = document.getElementById('seriesNoPlayer');
+              if (note) { note.textContent = said; return; }
+              note = document.createElement('p');
+              note.id = 'seriesNoPlayer';
+              note.style.cssText = 'position:absolute;inset:auto 0 40% 0;text-align:center;color:#a5a5a5;' +
+                'font:600 15px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;z-index:50';
+              note.textContent = said;
+              (document.querySelector('.video-container') || document.body).appendChild(note);
+            };
+
+            setInterval(function () {
+              var total = seriesHost.durationMs();
+              var now = seriesHost.positionMs();
+              if (!player.seeking() && total > 0) {
+                var drift = Math.abs(player.currentTime() * 1000 - now);
+                if (drift > 800) player.currentTime(now / 1000);
+              }
+              var rect = video.getBoundingClientRect();
+              seriesHost.setRect(
+                Math.round(rect.left), Math.round(rect.top),
+                Math.round(rect.width), Math.round(rect.height)
+              );
+              var live = rect.width > 0 && rect.height > 0 &&
+                (seriesHost.isPlaying() || player.paused() === false);
+              seriesHost.setVideoVisible(live);
+            }, 500);
+          }
+          attach();
+        })();
+        """
+
+        /** Logged on every page load so a page that did not come up says why. */
+        val PROBE_SCRIPT = """
+        (function () {
+          var video = document.getElementById('my-video');
+          return JSON.stringify({
+            url: location.href,
+            title: document.title,
+            state: document.readyState,
+            video: !!video,
+            source: video ? ((video.querySelector('source') || {}).src || '') : '',
+            track: video ? ((video.querySelector('track') || {}).src || '') : '',
+            player: typeof window.player,
+            text: (document.body ? document.body.innerText.slice(0, 160) : '')
+          });
+        })();
+        """
     }
 }

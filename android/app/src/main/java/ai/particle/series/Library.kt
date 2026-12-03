@@ -34,7 +34,6 @@ object Library {
     )
 
     suspend fun load(context: Context, force: Boolean = false): List<Show> = withContext(Dispatchers.IO) {
-        runCatching { context.filesDir.mkdirs() }
         val cache = File(context.filesDir, "library.json")
         if (!force && cache.exists()) {
             val cached = runCatching { parse(cache.readText()) }.getOrDefault(emptyList())
@@ -44,13 +43,10 @@ object Library {
         for (url in INDEXES) {
             try {
                 val fresh = fetch(url)
-                // The cache is a courtesy, not a step: when storage refuses the
-                // write the library still loads, it just has to be fetched again
-                // next time instead of failing to open at all.
-                runCatching { cache.writeText(fresh) }
+                cache.writeText(fresh)
                 return@withContext parse(fresh)
             } catch (error: Exception) {
-                problems += "${error::class.java.simpleName}: ${error.message} (${hostOf(url)})"
+                problems += "${error.message} (${url.substringAfterLast('/').substringBefore('?')} @ ${hostOf(url)})"
             }
         }
         if (cache.exists()) {

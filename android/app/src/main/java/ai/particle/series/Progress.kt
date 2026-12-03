@@ -81,13 +81,6 @@ object Progress {
         return entry.optDouble("progress").toFloat()
     }
 
-    /** The length last seen for an episode, for the bar a row draws under it. */
-    fun durationFor(context: Context, page: String): Float? {
-        val entry = readLocal(context).optJSONObject(SECTION)?.optJSONObject(urlFor(page)) ?: return null
-        if (!entry.has("duration")) return null
-        return entry.optDouble("duration").toFloat()
-    }
-
     fun remember(context: Context, page: String, seconds: Float, duration: Float) {
         val store = readLocal(context)
         val section = store.optJSONObject(SECTION) ?: JSONObject()
