@@ -141,6 +141,7 @@ window.addEventListener('DOMContentLoaded', () => {
 contextBridge.exposeInMainWorld('series', {
   downloads: () => ipcRenderer.invoke('downloads'),
   downloaded: (episode) => ipcRenderer.invoke('downloaded', episode),
+  playable: (filePath) => ipcRenderer.invoke('playable-path', filePath),
   open: (target) => ipcRenderer.invoke('open', target),
   platform: process.platform
 });

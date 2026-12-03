@@ -103,6 +103,11 @@ ipcMain.handle('download', async (event, { show, season, episode, url, subtitle 
   return target;
 });
 
+ipcMain.handle('playable-path', async (_event, filePath) => {
+  const port = await startMediaServer();
+  return `http://127.0.0.1:${port}/?path=${encodeURIComponent(filePath)}`;
+});
+
 ipcMain.handle('downloaded', async (_event, { show, season, episode }) => {
   const file = episodePath(show, season, episode);
   return fs.existsSync(file);
@@ -194,6 +199,17 @@ ipcMain.handle('open', async (_event, target) => {
   await shell.openPath(target);
 });
 
+function reachable() {
+  return new Promise((resolve) => {
+    const request = https.get(SITE, { method: 'HEAD', headers: { 'User-Agent': 'SeriesDesktop/0.1' } }, (response) => {
+      response.resume();
+      resolve(response.statusCode < 500);
+    });
+    request.on('error', () => resolve(false));
+    request.setTimeout(6000, () => { request.destroy(); resolve(false); });
+  });
+}
+
 function createWindow() {
   window = new BrowserWindow({
     width: 1280,
@@ -207,10 +223,13 @@ function createWindow() {
     }
   });
 
-  // The site is the app: same pages, same player, same gist login. That also
-  // means the site's own localStorage keeps the login between launches, because
-  // the window has its own persistent profile.
-  window.loadURL(SITE);
+  // Online the site is the app: same pages, same player, same gist login, and
+  // the site's own storage keeps the login between launches. Offline there are
+  // no pages to load at all, so the downloads folder gets its own page.
+  reachable().then((there) => {
+    if (there) window.loadURL(SITE);
+    else window.loadFile(path.join(__dirname, 'offline.html'));
+  });
 
   window.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
