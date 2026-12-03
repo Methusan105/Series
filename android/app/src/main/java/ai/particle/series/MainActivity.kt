@@ -56,7 +56,7 @@ class MainActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var downloadsVisible = false
     private var pageTitle = ""
-    private var pageSubtitle = 
+    private var pageSubtitle = ""
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -283,12 +283,12 @@ class MainActivity : ComponentActivity() {
             ?: Regex("[Ee](\\d{2})").find(asset)?.groupValues?.get(1)?.toIntOrNull()
             ?: 0
         val subtitle = pageSubtitle.takeIf { it.isNotBlank() && it.startsWith("http") } ?: ""
-        val key = Episode(episode, "", listOf(url), subtitle)
+        val entry = Episode(episode, "", listOf(url), subtitle)
 
         scope.launch {
             notify("Downloading $asset", 0, true)
             runCatching {
-                Downloads.fetch(this@MainActivity, show.ifBlank { "Series" }, season, key) { progress ->
+                Downloads.fetch(this@MainActivity, show.ifBlank { "Series" }, season, entry) { progress ->
                     notify("Downloading $asset", (progress * 100).toInt(), true)
                 }
             }.onSuccess { file ->
@@ -324,7 +324,10 @@ class MainActivity : ComponentActivity() {
             .setOngoing(ongoing)
             .apply { if (ongoing) setProgress(100, percent, false) }
             .build()
+        // A notification needs POST_NOTIFICATIONS on 33+, and a download that
+        // finished is worth saying out loud even when the shade refused it.
         runCatching { manager.notify(CHANNEL.hashCode(), notification) }
+        if (!ongoing) android.widget.Toast.makeText(this, title, android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private companion object {
