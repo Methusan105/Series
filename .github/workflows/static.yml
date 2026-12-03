@@ -29,6 +29,11 @@ jobs:
         uses: actions/checkout@v4
       - name: Setup Pages
         uses: actions/configure-pages@v5
+      - name: Rebuild the library index
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/build-library.py --root .
+          python3 -c 'import json; d=json.load(open("library.json")); print(len(d["shows"]), "shows")'
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
