@@ -63,6 +63,31 @@ jobs:
             node --check "$script"
           done
 
+      - name: Swap in an ffmpeg that decodes HEVC
+        if: runner.os != 'macOS'
+        working-directory: desktop
+        run: |
+          set -euo pipefail
+          # Electron ships Chromium with the proprietary codecs compiled out, which
+          # is why a Helium tab plays these files and this window did not. The only
+          # fix is a different build of the same engine, so this fetches one.
+          url="https://github.com/SenZmaKi/electron-chromium-codecs-prebuilt-binaries/releases/download/v29.1.4"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            asset="linux.zip"
+          else
+            asset="win.zip"
+          fi
+          curl -fsSL -o codecs.zip "$url/$asset"
+          rm -rf codecs && mkdir codecs && unzip -q codecs.zip -d codecs
+          find codecs -maxdepth 3 -type f | head -5
+          target="node_modules/electron/dist"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            cp -f "$(find codecs -name 'libffmpeg.so' -print -quit)" "$target/libffmpeg.so"
+          else
+            cp -f "$(find codecs -name 'ffmpeg.dll' -print -quit)" "$target/ffmpeg.dll"
+          fi
+          ls -lh "$target"/libffmpeg.so "$target"/ffmpeg.dll 2>/dev/null || true
+
       - name: Package
         working-directory: desktop
         env:
