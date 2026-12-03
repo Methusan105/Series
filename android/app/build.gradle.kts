@@ -13,6 +13,12 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "0.1"
+
+        ndk {
+            // libVLC ships decoders per architecture and the x86 pair is only
+            // useful to an emulator; leaving them out halves the download.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
