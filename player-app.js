@@ -71,6 +71,14 @@
     function seekBackward() { player.currentTime(player.currentTime() - 5); }
     function toggleMute() { player.muted(!player.muted()); }
 
+    // Overlays belong inside the player element: fullscreen moves only that
+    // element onto the screen, so anything parked on .video-container vanishes
+    // the moment it matters most.
+    function overlayHost() {
+      if (player && typeof player.el === 'function' && player.el()) return player.el();
+      return document.querySelector('.video-container') || document.body;
+    }
+
     // Arriving from a link is not a gesture, so a browser will refuse sound.
     // Ask for unmuted playback first, then fall back to muted rather than leave
     // a still frame on screen, and say why it is quiet.
@@ -94,8 +102,7 @@
       note.className = 'muted-notice';
       note.setAttribute('role', 'status');
       note.textContent = 'Started muted — press M for sound.';
-      var container = document.querySelector('.video-container') || document.body;
-      container.appendChild(note);
+      overlayHost().appendChild(note);
       setTimeout(function () { if (note.parentNode) note.remove(); }, 8000);
     }
 
@@ -109,8 +116,7 @@
       progressBadge.id = 'progress-badge';
       progressBadge.className = 'progress-badge';
       progressBadge.setAttribute('role', 'status');
-      var container = document.querySelector('.video-container') || document.body;
-      container.appendChild(progressBadge);
+      overlayHost().appendChild(progressBadge);
       renderProgress();
     }
 
@@ -305,8 +311,7 @@
         refreshAndRestore(savedPos);
       });
       box.appendChild(retry);
-      var container = document.querySelector('.video-container') || document.body;
-      container.appendChild(box);
+      overlayHost().appendChild(box);
     }
 
     function formatClock(seconds) {
