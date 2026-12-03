@@ -34,11 +34,17 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/build-library.py --root .
           python3 -c 'import json; d=json.load(open("library.json")); print(len(d["shows"]), "shows")'
+      - name: Stage the site without the app project
+        run: |
+          set -euo pipefail
+          # The site is everything except the Android sources and the workflow
+          # files, which have no business being served.
+          rsync -a --exclude '.git' --exclude '.github' --exclude 'android' --exclude '_site' ./ _site/
+          du -sh _site
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          # Upload entire repository
-          path: '.'
+          path: '_site'
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
