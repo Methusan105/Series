@@ -93,7 +93,8 @@ class PlayerActivity : ComponentActivity() {
 
                 override fun onPlayerError(error: PlaybackException) {
                     note("playback failed: ${error.errorCodeName} ${error.message}")
-                    clock.text = "Could not play this file — ${error.errorCodeName}"
+                    this@PlayerActivity.clock.text =
+                        "Could not play this file — ${error.errorCodeName}"
                     controls.visibility = View.VISIBLE
                 }
             })
