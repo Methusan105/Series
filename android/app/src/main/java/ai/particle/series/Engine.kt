@@ -11,6 +11,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.core.view.doOnLayout
 import androidx.media3.ui.PlayerView
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
@@ -182,7 +183,15 @@ class SoftwareEngine private constructor(
                         onFailure("libVLC could not decode this file either")
                     }
                 }
-                layout.post { runCatching { player.attachViews(layout, null, false, false) } }
+                // Attached once the view is laid out and in a window: VLC builds
+                // its video output from the surface it is given, and a surface
+                // that does not exist yet is a player with nothing to draw on.
+                layout.doOnLayout {
+                    runCatching {
+                        player.attachViews(layout, null, false, false)
+                        android.util.Log.i("Series", "software views attached: ${player.vlcVout.areViewsAttached()}")
+                    }.onFailure { android.util.Log.e("Series", "software views refused: ${it.message}") }
+                }
                 SoftwareEngine(lib, player, layout)
             }.onFailure { android.util.Log.e("Series", "no software engine: ${it.message}") }
                 .getOrNull()
