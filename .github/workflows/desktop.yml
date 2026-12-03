@@ -58,9 +58,10 @@ jobs:
       - name: Check the scripts parse
         working-directory: desktop
         run: |
-          node --check main.js
-          node --check preload.js
-          node --check renderer/app.js
+          set -euo pipefail
+          for script in main.js preload.js offline.js; do
+            node --check "$script"
+          done
 
       - name: Package
         working-directory: desktop
