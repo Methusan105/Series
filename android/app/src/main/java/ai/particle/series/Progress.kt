@@ -49,13 +49,24 @@ object Progress {
 
     private fun storeFile(context: Context) = File(context.filesDir, GIST_FILE)
 
+    // Held in memory because every episode row asks for its position: parsing the
+    // file per row was the cost that made a list feel heavy, not the file itself.
+    private var cached: JSONObject? = null
+
     fun readLocal(context: Context): JSONObject {
+        cached?.let { return it }
         val file = storeFile(context)
-        if (!file.exists()) return JSONObject()
-        return runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+        val loaded = if (file.exists()) {
+            runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+        } else {
+            JSONObject()
+        }
+        cached = loaded
+        return loaded
     }
 
     private fun writeLocal(context: Context, store: JSONObject) {
+        cached = store
         storeFile(context).writeText(store.toString())
     }
 

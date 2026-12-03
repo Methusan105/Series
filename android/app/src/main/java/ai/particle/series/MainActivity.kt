@@ -61,7 +61,9 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -259,6 +261,13 @@ private fun LibraryScreen(
     onShow: (Show) -> Unit,
     onRetry: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val imageLoader = remember {
+        ImageLoader.Builder(context)
+            .crossfade(false)
+            .respectCacheHeaders(false)
+            .build()
+    }
     when {
         shows == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
         shows.isEmpty() -> Column(
@@ -291,8 +300,16 @@ private fun LibraryScreen(
                 items(shows, key = { it.title }) { show ->
                     Column(Modifier.clickable { onShow(show) }) {
                         AsyncImage(
-                            model = show.poster,
+                            model = ImageRequest.Builder(context)
+                                .data(show.poster)
+                                // Decoded at the size it is drawn instead of the
+                                // file's own; posters are stored larger than the grid
+                                // ever shows them.
+                                .size(360, 540)
+                                .crossfade(false)
+                                .build(),
                             contentDescription = show.title,
+                            imageLoader = imageLoader,
                             modifier = Modifier.fillMaxWidth().height(200.dp),
                         )
                         Text(
