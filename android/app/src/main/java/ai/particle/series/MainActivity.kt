@@ -92,6 +92,7 @@ private sealed class Screen {
 }
 
 @Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun SeriesApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -399,8 +400,8 @@ private fun WatchScreen(
 ) {
     val context = LocalContext.current
     var problem by remember { mutableStateOf<String?>(null) }
-    var subtitleFile by remember { mutableStateOf<File?>(null) }
-    var playing by remember { mutableStateOf(false) }
+    var position by remember { mutableStateOf(0f) }
+    var total by remember { mutableStateOf(0f) }
 
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
@@ -409,6 +410,12 @@ private fun WatchScreen(
                 override fun onPlayerError(error: PlaybackException) {
                     problem = describe(error)
                     Log.e("Series", "playback failed", error)
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (!isPlaying) {
+                        onSaved(currentPosition / 1000f, duration.coerceAtLeast(0L) / 1000f)
+                    }
                 }
             })
         }
@@ -420,9 +427,6 @@ private fun WatchScreen(
 
     LaunchedEffect(player) {
         val saved = Progress.secondsFor(context, episode.page) ?: 0f
-        val subtitle = episode.subtitle?.let { fetchSubtitle(context, it, episode.episode) }
-        subtitleFile = subtitle
-
         val uri = local?.let { Uri.fromFile(it) }
             ?: episode.sources.firstOrNull()?.let { Uri.parse(it) }
         if (uri == null) {
@@ -430,7 +434,10 @@ private fun WatchScreen(
             return@LaunchedEffect
         }
 
-        val subtitleConfig = subtitle?.let {
+        // Pull the subtitle down first: a VTT that is missing used to be able to
+        // take the episode with it, because it is attached to the same item.
+        val subtitle = episode.subtitle?.let { fetchSubtitle(context, it, episode.episode) }
+        val configuration = subtitle?.let {
             MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(it))
                 .setMimeType(MimeTypes.TEXT_VTT)
                 .setLanguage("en")
@@ -438,7 +445,7 @@ private fun WatchScreen(
                 .build()
         }
         val item = MediaItem.Builder().setUri(uri).apply {
-            if (subtitleConfig != null) setSubtitleConfigurations(listOf(subtitleConfig))
+            if (configuration != null) setSubtitleConfigurations(listOf(configuration))
         }.build()
 
         player.setMediaItem(item, (saved * 1000).toLong())
@@ -446,79 +453,78 @@ private fun WatchScreen(
         player.playWhenReady = true
     }
 
-    // Save while it plays rather than only on exit, so a crash or a task kill
-    // costs a few seconds instead of the episode.
+    LaunchedEffect(player) {
+        while (true) {
+            delay(1000)
+            position = player.currentPosition / 1000f
+            total = player.duration.coerceAtLeast(0L) / 1000f
+        }
+    }
+
     LaunchedEffect(player) {
         while (true) {
             delay(10000)
             if (player.isPlaying) {
-                playing = true
                 onSaved(player.currentPosition / 1000f, player.duration.coerceAtLeast(0L) / 1000f)
             }
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(
-            factory = { viewContext ->
-                PlayerView(viewContext).apply {
-                    this.player = player
-                    useController = true
-                    setShowSubtitleButton(true)
-                }
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
-        if (problem != null) {
-            Column(
-                Modifier.align(Alignment.Center).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text("This episode won't play", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    problem ?: "",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = {
-                        problem = null
-                        player.prepare()
-                        player.playWhenReady = true
-                    }) { Text("Try again") }
-                    TextButton(onClick = onBack) { Text("Back") }
+    Column(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            AndroidView(
+                factory = { viewContext ->
+                    PlayerView(viewContext).apply {
+                        this.player = player
+                        useController = true
+                        setShowSubtitleButton(true)
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (problem != null) {
+                Column(
+                    Modifier.align(Alignment.Center).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("This episode won't play", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        problem ?: "",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = {
+                            problem = null
+                            player.prepare()
+                            player.playWhenReady = true
+                        }) { Text("Try again") }
+                        TextButton(onClick = onBack) { Text("Back") }
+                    }
                 }
             }
         }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            onSaved(player.currentPosition / 1000f, player.duration.coerceAtLeast(0L) / 1000f)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = { onPrev?.invoke() }, enabled = onPrev != null) { Text("Prev") }
+            TextButton(onClick = { onNext?.invoke() }, enabled = onNext != null) { Text("Next") }
+            TextButton(onClick = {
+                problem = null
+                val at = player.currentPosition
+                player.seekTo(at)
+                player.prepare()
+                player.playWhenReady = true
+            }) { Text("Refresh") }
+            Text(
+                clockOf(position) + " / " + clockOf(total),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { onBack() }) { Text("Episodes") }
         }
-    }
-
-    // The site offers these as keys; here they are the row over the video, which
-    // is the same three things with a thumb instead of a keyboard.
-    Row(
-        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TextButton(onClick = { onPrev?.invoke() }, enabled = onPrev != null) { Text("Prev") }
-        TextButton(onClick = { onNext?.invoke() }, enabled = onNext != null) { Text("Next") }
-        TextButton(onClick = {
-            problem = null
-            val at = player.currentPosition
-            player.seekTo(at)
-            player.prepare()
-            player.playWhenReady = true
-        }) { Text("Refresh") }
-        Text(
-            clockOf(player.currentPosition / 1000f) + " / " +
-                clockOf((if (player.duration > 0) player.duration else 0L) / 1000f),
-            style = MaterialTheme.typography.bodySmall,
-        )
     }
 }
 
