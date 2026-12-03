@@ -37,14 +37,16 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-version: "8.7"
 
       - name: Build
         run: |
           set -euo pipefail
           cd android
-          gradle :app:assembleRelease --no-daemon --console=plain
+          # The wrapper, not a version this file picks: it is the same one a
+          # machine without Gradle installed uses, so a build here proves the
+          # repository builds anywhere.
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon --console=plain
 
       - name: Name the APK
         run: |
