@@ -88,6 +88,18 @@ class MainActivity : ComponentActivity() {
         root.addView(rows, LinearLayout.LayoutParams(-1, 0, 1f))
 
         setContentView(root)
+
+        // An episode named in the launch intent opens straight away, so the player
+        // can be driven over adb when there is no hand on the screen.
+        val asked = intent?.getStringExtra("show")
+        if (!asked.isNullOrBlank() && intent.hasExtra("episode")) {
+            startActivity(
+                Intent(this, PlayerActivity::class.java)
+                    .putExtra("show", asked)
+                    .putExtra("season", intent.getIntExtra("season", 1))
+                    .putExtra("episode", intent.getIntExtra("episode", 1))
+            )
+        }
         load()
     }
 
