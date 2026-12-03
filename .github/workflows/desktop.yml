@@ -42,6 +42,15 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Install the archiver pacman packaging needs
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          # electron-builder shells out to bsdtar to lay out a pacman package, and
+          # the runner image does not carry it.
+          sudo apt-get update -qq && sudo apt-get install -y -qq libarchive-tools
+          bsdtar --version
+
       - name: Install
         working-directory: desktop
         run: npm install --no-audit --no-fund
