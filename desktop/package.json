@@ -22,8 +22,7 @@
     "productName": "Series",
     "files": [
       "main.js",
-      "preload.js",
-      "renderer/**"
+      "preload.js"
     ],
     "directories": {
       "output": "dist"
