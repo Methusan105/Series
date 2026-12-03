@@ -1,2 +1,8 @@
 .andromity/
 .github/scripts/__pycache__/
+
+# Build tooling leaves caches and outputs on whatever machine runs it.
+.gradle/
+build/
+local.properties
+*.apk
