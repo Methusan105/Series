@@ -108,6 +108,17 @@ video#my-video{
   box-shadow:0 6px 20px rgba(0,0,0,0.4);cursor:pointer;font-size:14px;color:#e5e5e5;
 }
 @media(max-width:640px){.sign-out-btn--floating{right:12px;bottom:12px;}}
+.progress-badge{
+  position:absolute;top:12px;left:12px;z-index:5;padding:7px 12px;border-radius:999px;
+  background:rgba(0,0,0,0.7);border:1px solid var(--glass-border);color:var(--text);
+  font-family:var(--mono);font-size:13px;letter-spacing:0.02em;
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);pointer-events:none;
+}
+.muted-notice{
+  margin:8px auto 0;padding:6px 12px;border-radius:999px;width:max-content;max-width:90%;
+  background:rgba(0,0,0,0.6);border:1px solid var(--glass-border);color:var(--muted);
+  font-size:12px;text-align:center;
+}
 .refresh-btn{
   padding:9px 16px;background:transparent;color:var(--text);border:1px solid var(--glass-border);border-radius:8px;cursor:pointer;font-size:13px;font-weight:600;transition:all 0.2s}
 .refresh-btn:hover:not(:disabled){color:#fff;border-color:#fff;background:rgba(255,255,255,0.07)}
