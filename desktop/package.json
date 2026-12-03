@@ -1,0 +1,40 @@
+{
+  "name": "series-desktop",
+  "version": "0.1.0",
+  "description": "Series and Movies, with downloads and offline playback",
+  "main": "main.js",
+  "author": "Methusan105",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "31.3.1",
+    "electron-builder": "24.13.3"
+  },
+  "build": {
+    "appId": "ai.particle.series.desktop",
+    "productName": "Series",
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "mac": {
+      "target": ["dmg", "zip"],
+      "category": "public.app-category.entertainment"
+    },
+    "win": {
+      "target": ["nsis"]
+    },
+    "linux": {
+      "target": ["AppImage", "pacman"],
+      "category": "AudioVideo"
+    }
+  }
+}
