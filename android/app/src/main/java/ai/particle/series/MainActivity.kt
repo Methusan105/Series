@@ -85,9 +85,12 @@ private fun SeriesApp() {
     var shows by remember { mutableStateOf<List<Show>?>(null) }
     var screen by remember { mutableStateOf<Screen>(Screen.Library) }
     var failure by remember { mutableStateOf<String?>(null) }
+    var reloads by remember { mutableStateOf(0) }
 
-    LaunchedEffect(Unit) {
-        val loaded = runCatching { Library.load(context) }
+    LaunchedEffect(reloads) {
+        shows = null
+        failure = null
+        val loaded = runCatching { Library.load(context, force = reloads > 0) }
         shows = loaded.getOrDefault(emptyList())
         failure = loaded.exceptionOrNull()?.message
     }
@@ -130,6 +133,7 @@ private fun SeriesApp() {
                     failure = failure,
                     onShow = { screen = Screen.Seasons(it) },
                     onDownloads = { screen = Screen.Downloads },
+                    onRetry = { reloads += 1 },
                 )
                 is Screen.Seasons -> SeasonScreen(now.show) { screen = Screen.Episodes(now.show, it) }
                 is Screen.Episodes -> EpisodeScreen(
@@ -180,6 +184,7 @@ private fun LibraryScreen(
     failure: String?,
     onShow: (Show) -> Unit,
     onDownloads: () -> Unit,
+    onRetry: () -> Unit,
 ) {
     when {
         shows == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
@@ -189,7 +194,12 @@ private fun LibraryScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("No library yet", style = MaterialTheme.typography.titleMedium)
-            Text(failure ?: "library.json could not be read", style = MaterialTheme.typography.bodySmall)
+            Text(
+                failure ?: "library.json could not be read",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            Button(onClick = onRetry, modifier = Modifier.padding(top = 16.dp)) { Text("Retry") }
         }
         else -> LazyVerticalGrid(
             columns = GridCells.Fixed(2),

@@ -25,21 +25,38 @@ data class Show(val title: String, val poster: String?, val seasons: List<Season
  * a cold start with no network still shows what you have rather than nothing.
  */
 object Library {
-    private const val INDEX = "https://methusan105.github.io/Series/library.json"
+    // The published site first, the repository as the fallback: a Pages build
+    // only runs when dispatched, so the raw copy is often newer and is what
+    // keeps the app working between deploys.
+    private val INDEXES = listOf(
+        "https://methusan105.github.io/Series/library.json",
+        "https://raw.githubusercontent.com/Methusan105/Series/main/library.json",
+    )
 
     suspend fun load(context: Context, force: Boolean = false): List<Show> = withContext(Dispatchers.IO) {
         val cache = File(context.filesDir, "library.json")
         if (!force && cache.exists()) {
-            val cached = parse(cache.readText())
+            val cached = runCatching { parse(cache.readText()) }.getOrDefault(emptyList())
             if (cached.isNotEmpty()) return@withContext cached
         }
-        val fresh = runCatching { fetch(INDEX) }.getOrNull()
-        if (fresh != null) {
-            cache.writeText(fresh)
-            return@withContext parse(fresh)
+        val problems = mutableListOf<String>()
+        for (url in INDEXES) {
+            try {
+                val fresh = fetch(url)
+                cache.writeText(fresh)
+                return@withContext parse(fresh)
+            } catch (error: Exception) {
+                problems += "${error.message} (${url.substringAfterLast('/').substringBefore('?')} @ ${hostOf(url)})"
+            }
         }
-        if (cache.exists()) parse(cache.readText()) else emptyList()
+        if (cache.exists()) {
+            val cached = runCatching { parse(cache.readText()) }.getOrDefault(emptyList())
+            if (cached.isNotEmpty()) return@withContext cached
+        }
+        error("library.json is not published yet — " + problems.joinToString("; "))
     }
+
+    private fun hostOf(url: String): String = url.substringAfter("://").substringBefore('/')
 
     private fun fetch(url: String): String {
         val connection = URL(url).openConnection() as HttpURLConnection
@@ -47,8 +64,11 @@ object Library {
         connection.readTimeout = 30000
         connection.requestMethod = "GET"
         try {
-            if (connection.responseCode != 200) error("library.json returned ${connection.responseCode}")
-            return connection.inputStream.bufferedReader().use { it.readText() }
+            val code = connection.responseCode
+            if (code != 200) error("HTTP $code")
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            if (body.isBlank()) error("empty body")
+            return body
         } finally {
             connection.disconnect()
         }
