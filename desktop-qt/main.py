@@ -16,6 +16,12 @@ from __future__ import annotations
 import os
 import sys
 
+# libmpv embeds by X11 window id, and on a native Wayland session Qt hands back a
+# Wayland surface instead — mpv then shuts its core down and no picture appears.
+# XWayland is what makes the arrangement work, so the app asks for it.
+if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("QT_QPA_PLATFORM"):
+    os.environ["QT_QPA_PLATFORM"] = "xcb"
+
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
