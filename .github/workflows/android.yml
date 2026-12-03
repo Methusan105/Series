@@ -44,15 +44,15 @@ jobs:
         run: |
           set -euo pipefail
           cd android
-          gradle :app:assembleDebug --no-daemon --console=plain
+          gradle :app:assembleRelease --no-daemon --console=plain
 
       - name: Name the APK
         run: |
           set -euo pipefail
-          apk=$(find android/app/build/outputs/apk -name '*.apk' -print -quit)
+          apk=$(find android/app/build/outputs/apk/release -name '*.apk' -print -quit)
           [ -n "$apk" ] || { echo "::error::no APK was produced"; exit 1; }
           version=$(grep -o 'versionName = "[^"]*"' android/app/build.gradle.kts | head -1 | cut -d'"' -f2)
-          target="series-app-${version}-${GITHUB_RUN_NUMBER}.apk"
+          target="series-app-${version}-release-${GITHUB_RUN_NUMBER}.apk"
           cp "$apk" "$target"
           ls -lh "$target"
           echo "APK=$target" >> "$GITHUB_ENV"

@@ -17,7 +17,17 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Debug builds of Compose are janky by nature; the release build is
+            // what the app actually runs as. It is signed with the debug key only
+            // because no stable keystore is configured yet, which costs an
+            // uninstall per update and nothing else.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 
