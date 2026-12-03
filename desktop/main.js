@@ -195,6 +195,14 @@ ipcMain.handle('playable', async (_event, { show, season, episode }) => {
   };
 });
 
+ipcMain.handle('hybrid-play', async (_event, { url, subtitle, startMs }) => {
+  playWithMpv(url, subtitle, startMs || 0);
+});
+
+ipcMain.handle('hybrid-stop', async () => {
+  stopMpv();
+});
+
 ipcMain.handle('open', async (_event, target) => {
   await shell.openPath(target);
 });
@@ -210,11 +218,73 @@ function reachable() {
   });
 }
 
+// Two windows, because the picture and the controls cannot share one: mpv draws
+// into a native child window that sits above Chromium's surface, which would bury
+// the video.js controls. So the picture gets a window underneath, and the page —
+// transparent where the video is — sits on top of it carrying the controls.
+let videoWindow = null;
+let mpv = null;
+
+function videoBounds() {
+  if (!window || !videoWindow) return null;
+  const b = window.getBounds();
+  return { x: b.x, y: b.y, width: b.width, height: b.height };
+}
+
+function placeVideoWindow() {
+  if (!window || !videoWindow) return;
+  const b = window.getBounds();
+  videoWindow.setBounds(b);
+}
+
+function stopMpv() {
+  if (mpv) {
+    mpv.kill();
+    mpv = null;
+  }
+}
+
+function playWithMpv(url, subtitle, startMs) {
+  if (!videoWindow) return;
+  stopMpv();
+  const handle = videoWindow.getNativeWindowHandle();
+  // Linux hands back the X11 window id, Windows an HWND — mpv takes either.
+  const wid = process.platform === 'win32'
+    ? handle.readBigUInt64LE(0).toString()
+    : handle.readUInt32LE(0).toString();
+  const b = videoWindow.getBounds();
+  const args = [
+    `--wid=${wid}`,
+    '--no-input-default-bindings',
+    '--no-osc',
+    '--no-border',
+    '--keep-open=no',
+    `--geometry=${b.width}x${b.height}+0+0`
+  ];
+  if (startMs > 1000) args.push(`--start=${Math.round(startMs / 1000)}`);
+  if (subtitle) args.push(`--sub-file=${subtitle}`);
+  args.push(url);
+  mpv = spawn('mpv', args, { stdio: 'ignore' });
+  mpv.on('error', (error) => console.warn('mpv could not start:', error.message));
+}
+
 function createWindow() {
+  videoWindow = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    frame: false,
+    show: true,
+    backgroundColor: '#000000',
+    title: 'Series'
+  });
+
   window = new BrowserWindow({
     width: 1280,
     height: 860,
-    backgroundColor: '#0b0b0b',
+    backgroundColor: '#00000000',
+    transparent: true,
+    frame: false,
+    parent: videoWindow,
     title: 'Series',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -222,6 +292,14 @@ function createWindow() {
       nodeIntegration: false
     }
   });
+
+  window.on('move', placeVideoWindow);
+  window.on('resize', placeVideoWindow);
+  window.on('closed', () => {
+    stopMpv();
+    if (videoWindow) videoWindow.close();
+  });
+  videoWindow.on('closed', () => stopMpv());
 
   // Online the site is the app: same pages, same player, same gist login, and
   // the site's own storage keeps the login between launches. Offline there are
@@ -242,4 +320,7 @@ app.whenReady().then(() => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('window-all-closed', () => {
+  stopMpv();
+  if (process.platform !== 'darwin') app.quit();
+});
