@@ -121,7 +121,11 @@ private fun SeriesApp() {
     LaunchedEffect(settings.token, settings.gistId) {
         if (!settings.usable) return@LaunchedEffect
         val pulled = Progress.pull(context)
-        note = pulled.fold({ it }, { "gist: ${it.message}" })
+        note = pulled.fold({ it }, {
+            // No network is not something to report: the local copy is what the
+            // app runs on offline, and the gist is only the shared one.
+            if (online(context)) "gist: ${it.message}" else "offline — using this phone's progress"
+        })
     }
 
     BackHandler(enabled = screen != Screen.Library) {
@@ -212,6 +216,7 @@ private fun SeriesApp() {
                         onPrev = if (index > 0) ({ open(episodes[index - 1]) }) else null,
                         onNext = if (index >= 0 && index + 1 < episodes.size) ({ open(episodes[index + 1]) }) else null,
                         onBack = { screen = Screen.Episodes(now.show, now.season) },
+                        onFinished = { scope.launch { if (online(context)) Progress.push(context) } },
                     )
                 }
                 Screen.Continue -> ContinueScreen(
@@ -416,6 +421,7 @@ private fun WatchScreen(
     onPrev: (() -> Unit)?,
     onNext: (() -> Unit)?,
     onBack: () -> Unit,
+    onFinished: () -> Unit,
 ) {
     val context = LocalContext.current
     var problem by remember { mutableStateOf<String?>(null) }
@@ -441,7 +447,11 @@ private fun WatchScreen(
     }
 
     DisposableEffect(Unit) {
-        onDispose { player.release() }
+        onDispose {
+            onSaved(player.currentPosition / 1000f, player.duration.coerceAtLeast(0L) / 1000f)
+            onFinished()
+            player.release()
+        }
     }
 
     LaunchedEffect(player) {
@@ -659,6 +669,13 @@ private fun SettingsScreen(
             modifier = Modifier.padding(top = 24.dp),
         )
     }
+}
+
+private fun online(context: Context): Boolean {
+    val manager = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+    val network = manager.activeNetwork ?: return false
+    val capabilities = manager.getNetworkCapabilities(network) ?: return false
+    return capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
 }
 
 /** Hand the episode to a player that decodes 10-bit HEVC when this phone cannot. */

@@ -22,7 +22,9 @@
     "productName": "Series",
     "files": [
       "main.js",
-      "preload.js"
+      "preload.js",
+      "offline.html",
+      "offline.js"
     ],
     "directories": {
       "output": "dist"
