@@ -51,7 +51,11 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity:1.9.0")
-    // VLC rather than the platform decoder: the library is 10-bit HEVC, which most
-    // phones cannot decode at all. libVLC carries its own decoders.
-    implementation("org.videolan.android:libvlc-all:3.6.2")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
+    // Media3 plays through MediaCodec, which is the phone's own hardware decoder
+    // and draws on the GPU; there is no web engine in this app to ask twice.
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
+    // Posters, because a library without them is a list.
+    implementation("io.coil-kt:coil:2.6.0")
 }
