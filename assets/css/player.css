@@ -109,14 +109,15 @@ video#my-video{
 }
 @media(max-width:640px){.sign-out-btn--floating{right:12px;bottom:12px;}}
 .progress-badge{
-  position:absolute;top:12px;left:12px;z-index:5;padding:7px 12px;border-radius:999px;
+  position:absolute;top:12px;left:12px;z-index:10;padding:7px 12px;border-radius:999px;
   background:rgba(0,0,0,0.7);border:1px solid var(--glass-border);color:var(--text);
   font-family:var(--mono);font-size:13px;letter-spacing:0.02em;
   backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);pointer-events:none;
 }
 .muted-notice{
-  margin:8px auto 0;padding:6px 12px;border-radius:999px;width:max-content;max-width:90%;
-  background:rgba(0,0,0,0.6);border:1px solid var(--glass-border);color:var(--muted);
+  position:absolute;left:50%;bottom:62px;transform:translateX(-50%);z-index:10;
+  margin:0;padding:6px 12px;border-radius:999px;width:max-content;max-width:calc(100% - 32px);
+  background:rgba(0,0,0,0.6);border:1px solid var(--glass-border);color:var(--text);
   font-size:12px;text-align:center;
 }
 .refresh-btn{
@@ -259,8 +260,10 @@ body{padding-bottom:env(safe-area-inset-bottom);padding-left:env(safe-area-inset
 
 /* A source that will not play: say so, keep the position visible. */
 .source-error{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:11;
+  max-width:calc(100% - 32px);box-sizing:border-box;
   display:flex;flex-direction:column;align-items:center;gap:6px;
-  margin-top:12px;padding:16px 18px;border-radius:12px;text-align:center;
+  margin:0;padding:16px 18px;border-radius:12px;text-align:center;
   background:rgba(229,9,20,0.1);border:1px solid rgba(229,9,20,0.45);
   color:var(--text);font-size:14px;line-height:1.4;
 }
