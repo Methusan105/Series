@@ -58,6 +58,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("io.coil-kt:coil-compose:2.6.0")
-    implementation("androidx.media3:media3-exoplayer:1.3.1")
-    implementation("androidx.media3:media3-ui:1.3.1")
+    // VLC rather than ExoPlayer: the library is 10-bit HEVC, and a phone's own
+    // MediaCodec usually has no decoder for it. libVLC carries its own.
+    implementation("org.videolan.android:libvlc-all:3.6.2")
 }
