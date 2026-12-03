@@ -59,7 +59,13 @@ class MainActivity : ComponentActivity() {
 
         surface = VLCVideoLayout(this)
         container.addView(surface, android.widget.FrameLayout.LayoutParams(1, 1))
-        mediaPlayer.attachViews(surface, null, false, false)
+        // libVLC refuses a surface that is not attached to a window yet, and that
+        // throw took the whole page down with it — which is a blank screen. The
+        // page now renders first, and the surface joins once it has a window.
+        surface.post {
+            runCatching { mediaPlayer.attachViews(surface, null, false, false) }
+                .onFailure { Log.e("Series", "could not attach the video surface: ${'$'}{it.message}") }
+        }
 
         web = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
