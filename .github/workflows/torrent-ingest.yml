@@ -24,6 +24,11 @@ on:
         description: "Magnet link, or http(s) URL of a .torrent file"
         required: true
         type: string
+      trackers:
+        description: "Your own announce URLs (comma or newline separated), or an http(s) URL to a list. Empty uses .github/scripts/trackers.txt"
+        required: false
+        default: ""
+        type: string
       show_name:
         description: "Canonical show name for asset names (e.g. Supernatural); empty keeps the download's own name"
         required: false
@@ -100,6 +105,7 @@ jobs:
         env:
           TORRENT: ${{ inputs.torrent }}
           STALL: ${{ inputs.stall_minutes }}
+          TRACKERS: ${{ inputs.trackers }}
         run: |
           set -euo pipefail
           mkdir -p meta
@@ -252,6 +258,7 @@ jobs:
       REPO: ${{ github.repository }}
       TAG: ${{ inputs.release_tag }}
       TORRENT: ${{ inputs.torrent }}
+      TRACKERS: ${{ inputs.trackers }}
       OUT: ${{ matrix.out }}
       INDEX: ${{ matrix.index }}
       KEEP: ${{ inputs.keep_audio }}

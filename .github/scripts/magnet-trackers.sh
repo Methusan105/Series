@@ -4,6 +4,11 @@
 #
 #   ./magnet-trackers.sh <magnet|http(s) url>
 #
+# The trackers come from $TRACKERS when it is set — a comma or newline separated
+# list, or an http(s) URL to a list to fetch — and from trackers.txt beside this
+# script otherwise. Yours wins outright rather than being added to: a list you
+# keep is the one you meant, and a file in the repository is only the fallback.
+#
 # A magnet with no `tr=` is DHT-only: the only way to a peer is the routing
 # table, and on a fresh runner that table is empty, so the job sits at 0B/0B
 # until the stall clock kills it. Trackers turn that into trackers *and* DHT,
@@ -25,7 +30,27 @@ case $link in
 esac
 
 here=$(cd -- "$(dirname -- "$0")" && pwd)
+
+list=
+if [ -n "${TRACKERS:-}" ]; then
+  case $TRACKERS in
+    http://* | https://*)
+      list=$(curl -fsSL --max-time 30 -- "$TRACKERS") ||
+        { printf 'error: could not fetch the tracker list from %s\n' "$TRACKERS" >&2; exit 1; }
+      ;;
+    *) list=$TRACKERS ;;
+  esac
+else
+  list=$(cat "$here/trackers.txt")
+fi
+
+# Commas, semicolons and whitespace are all separators: a list pasted from a
+# client, a gist or a text box arrives in whichever of them it was written in.
 while IFS= read -r tracker; do
+  tracker=${tracker%%#*}
+  tracker=${tracker//$'\r'/}
+  tracker=$(printf '%s' "$tracker" | tr -d '[:space:]')
+  case $tracker in ,* | \;*) tracker=${tracker#?} ;; esac
   [ -n "$tracker" ] || continue
   case $tracker in \#*) continue ;; esac
   # The announce URL is a value inside the magnet, so it has to go in encoded or
@@ -35,6 +60,6 @@ while IFS= read -r tracker; do
     *\?*) link="$link&tr=$encoded" ;;
     *) link="$link?tr=$encoded" ;;
   esac
-done <"$here/trackers.txt"
+done <<<"$(printf '%s' "$list" | tr ',;' '\n')"
 
 printf '%s' "$link"
