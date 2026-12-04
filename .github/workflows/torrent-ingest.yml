@@ -293,6 +293,33 @@ jobs:
             --console-log-level=warn "$torrent"
           du -sh dl
 
+      - name: Check the audio the file actually carries
+        run: |
+          set -euo pipefail
+          # `--keep eng` keeps an English track if one is there and says nothing
+          # when one is not: the convert then produces a file with no audio, or
+          # fails three hours in with a message about streams. A season that was
+          # released with Japanese only looks exactly like this, so the track list
+          # is read at the door and the episode is refused here instead.
+          source_file=$(find dl -type f \( -iname '*.mkv' -o -iname '*.mp4' -o -iname '*.m4v' \) -print -quit)
+          [ -n "$source_file" ] || { echo "::error::the download holds no video file"; exit 1; }
+          tracks=$(ffprobe -v error -select_streams a \
+            -show_entries stream=index:stream_tags=language,title -of csv=p=0 "$source_file" || true)
+          {
+            echo "### audio in \`$(basename "$source_file")\`"
+            echo ""
+            printf -- '- %s\n' "${tracks:-none readable}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          case "$KEEP" in
+            all|"") ;;
+            *)
+              if ! printf '%s' "$tracks" | grep -Eqi 'eng|(^|,)(en|english)(,|$)'; then
+                echo "::error::no English audio track, and keep_audio is '$KEEP' — this file would convert to silence, not to a dub"
+                exit 1
+              fi
+              ;;
+          esac
+
       - name: Convert it and upload it
         run: |
           set -euo pipefail
