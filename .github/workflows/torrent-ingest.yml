@@ -87,6 +87,15 @@ jobs:
           command -v aria2c >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq aria2; }
           aria2c --version | head -n 1
 
+      - name: Keep the DHT routing table between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/aria2
+          # The run id in the key means every run saves the table it built; the
+          # restore prefix means it starts from the last one that did.
+          key: aria2-dht-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: aria2-dht-${{ runner.os }}-
+
       - name: Resolve the torrent's file list
         env:
           TORRENT: ${{ inputs.torrent }}
@@ -97,9 +106,15 @@ jobs:
           if [ "${TORRENT#magnet:}" != "$TORRENT" ]; then
             # A magnet carries no file list, so the metadata has to come from a
             # peer first. This is the step that fails when nothing can reach one.
+            link=$(bash .github/scripts/magnet-trackers.sh "$TORRENT")
             aria2c --dir=meta --bt-metadata-only=true --bt-save-metadata=true \
               --enable-dht=true --bt-stop-timeout=$((STALL * 60)) \
-              --summary-interval=0 --console-log-level=warn "$TORRENT" || true
+              --dht-entry-point=router.bittorrent.com:6881 \
+              --dht-entry-point=dht.transmissionbt.com:6881 \
+              --dht-entry-point=router.utorrent.com:6881 \
+              --dht-listen-port=6881 --listen-port=6881 \
+              --bt-tracker-connect-timeout=30 --bt-tracker-timeout=60 \
+              --summary-interval=0 --console-log-level=warn "$link" || true
             torrent=$(find meta -maxdepth 1 -name '*.torrent' -print -quit)
           else
             curl -fsSL -o meta/source.torrent "$TORRENT"
@@ -269,14 +284,29 @@ jobs:
           gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 || \
             gh release create "$TAG" --repo "$REPO" --title "$TAG" --target main
 
+      - name: Keep the DHT routing table between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/aria2
+          # The run id in the key means every run saves the table it built; the
+          # restore prefix means it starts from the last one that did.
+          key: aria2-dht-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: aria2-dht-${{ runner.os }}-
+
       - name: Download this one episode
         run: |
           set -euo pipefail
           mkdir -p meta dl
           if [ "${TORRENT#magnet:}" != "$TORRENT" ]; then
+            link=$(bash .github/scripts/magnet-trackers.sh "$TORRENT")
             aria2c --dir=meta --bt-metadata-only=true --bt-save-metadata=true \
               --enable-dht=true --bt-stop-timeout=$((STALL * 60)) \
-              --summary-interval=0 --console-log-level=warn "$TORRENT" || true
+              --dht-entry-point=router.bittorrent.com:6881 \
+              --dht-entry-point=dht.transmissionbt.com:6881 \
+              --dht-entry-point=router.utorrent.com:6881 \
+              --dht-listen-port=6881 --listen-port=6881 \
+              --bt-tracker-connect-timeout=30 --bt-tracker-timeout=60 \
+              --summary-interval=0 --console-log-level=warn "$link" || true
             torrent=$(find meta -maxdepth 1 -name '*.torrent' -print -quit)
           else
             curl -fsSL -o meta/source.torrent "$TORRENT"
@@ -288,6 +318,11 @@ jobs:
           aria2c --dir=dl --select-file="$INDEX" --bt-remove-unselected-file=true \
             --follow-torrent=true --seed-time=0 \
             --enable-dht=true --enable-peer-exchange=true --bt-max-peers=120 \
+            --dht-entry-point=router.bittorrent.com:6881 \
+            --dht-entry-point=dht.transmissionbt.com:6881 \
+            --dht-entry-point=router.utorrent.com:6881 \
+            --dht-listen-port=6881 --listen-port=6881 \
+            --bt-tracker-connect-timeout=30 --bt-tracker-timeout=60 \
             --bt-stop-timeout=$((STALL * 60)) --file-allocation=none \
             --max-connection-per-server=16 --summary-interval=30 \
             --console-log-level=warn "$torrent"
