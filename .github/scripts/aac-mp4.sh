@@ -177,7 +177,9 @@ in_drop() { local token; for token in "${drop_tokens[@]}"; do matches "$token" "
 
 printf 'video: %s (copied)\n' "$video_codec"
 
-declare -a args=(-nostdin -hide_banner -loglevel warning -y -i "$in" -map 0:V:0)
+# error, not warning: the source's PGS subtitle streams cannot go into MP4 and are
+# dropped on purpose, and the demuxer complains about them on every open.
+declare -a args=(-nostdin -hide_banner -loglevel error -y -i "$in" -map 0:V:0)
 declare -a video_args=(-c:v copy)
 if [ "$video_codec" = hevc ]; then
   # Matroska tags HEVC as hev1, which QuickTime and Safari refuse in MP4.
@@ -185,6 +187,7 @@ if [ "$video_codec" = hevc ]; then
 fi
 
 declare -a per_stream=()
+out_audio_bps=0
 tracks=0
 kept=0
 claimed_default=0
@@ -214,6 +217,9 @@ for i in "${!idx[@]}"; do
   args+=(-map "0:a:$index")
   if [ "$codec" = aac ]; then
     per_stream+=(-c:a:"$tracks" copy)
+    copied_bps=$(jq -r --arg i "$index" '.streams[] | select(.codec_type == "audio" and (.index | tostring) == $i) | (.bit_rate // "0")' <<<"$probe" | head -1)
+    out_audio_bps=$((out_audio_bps + ${copied_bps:-0}))
+    [ "${copied_bps:-0}" -gt 0 ] || out_audio_bps=$((out_audio_bps + 160000))
     conversion="copy"
   else
     if [ "$channels" -le 2 ]; then
@@ -224,6 +230,7 @@ for i in "${!idx[@]}"; do
       bitrate=384k
     fi
     per_stream+=(-c:a:"$tracks" aac -b:a:"$tracks" "$bitrate")
+    out_audio_bps=$((out_audio_bps + ${bitrate%k} * 1000))
     if [ "$channels" -gt 8 ]; then
       per_stream+=(-ac:a:"$tracks" 6)
       conversion="aac $bitrate (downmixed 5.1 from $codec ${channels}ch)"
@@ -276,11 +283,11 @@ if [ "$max_bytes" -gt 0 ] && [ "$size" -ge "$max_bytes" ]; then
   esac
   [ "$seconds" -gt 0 ] ||
     die "$in has no readable duration, so a bitrate that fits $max_bytes bytes cannot be computed"
-  # What the audio is already spending, so it comes out of the video's budget and
-  # not out of the cap. Every audio stream in the source is counted rather than
-  # only the kept ones: that reserves a little too much, which lands the file
-  # under the cap rather than over it.
-  audio_bps=$(jq -r '[.streams[] | select(.codec_type == "audio") | (.bit_rate // "0") | tonumber] | add // 0' <<<"$probe")
+  # What the output audio spends — the kept tracks at the bitrate they were
+  # written with, not every stream in the source. A season that ships 24-bit PCM
+  # in two languages spends about 10 Mbps on audio it mostly will not keep, and
+  # charging the video for that is how a 2.5 GB episode got a 1009 kbps picture.
+  audio_bps=$out_audio_bps
   [ "${audio_bps:-0}" -gt 0 ] || audio_bps=$((tracks * 160000))
 
   vb=$(( (max_bytes * 8 * 99 / 100 - audio_bps * seconds) / seconds / 1000 ))
