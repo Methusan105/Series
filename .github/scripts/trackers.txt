@@ -1,0 +1,10 @@
+# Announce URLs appended to a magnet that names none. Every one is public and
+# open to any info hash; the order is deliberate, UDP first because it answers
+# fastest and needs no TLS handshake from a runner that has no inbound port.
+udp://tracker.opentrackr.org:1337/announce
+udp://open.demonii.com:1337/announce
+udp://open.stealth.si:80/announce
+udp://tracker.torrent.eu.org:451/announce
+udp://exodus.desync.com:6969/announce
+udp://tracker.openbittorrent.com:6969/announce
+https://tracker.tamersunion.org:443/announce
