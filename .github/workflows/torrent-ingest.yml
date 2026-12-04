@@ -86,6 +86,11 @@ jobs:
       matrix: ${{ steps.pick.outputs.matrix }}
       count: ${{ steps.pick.outputs.count }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
       - name: Install aria2
         run: |
           set -euo pipefail
@@ -112,12 +117,14 @@ jobs:
           if [ "${TORRENT#magnet:}" != "$TORRENT" ]; then
             # A magnet carries no file list, so the metadata has to come from a
             # peer first. This is the step that fails when nothing can reach one.
-            # The script's own stderr goes both ways: into the log, where a
-            # failure is readable, and into the note, where the reason it added
-            # nothing is readable on the run page. Swallowing it into the file
-            # alone is how a 127 arrived with nothing printed beside it.
-            link=$(bash .github/scripts/magnet-trackers.sh "$TORRENT" 2> >(tee meta/trackers.note >&2))
-            printf -- '- trackers: %s\n' "$(sed -e 's/^trackers: //' meta/trackers.note)" >> "$GITHUB_STEP_SUMMARY"
+            # The script's stderr goes to a note and then to the log, in that
+            # order: a bare `2>` swallowed bash's own "No such file" along with
+            # everything else, and the job reported 127 with nothing beside it.
+            script=.github/scripts/magnet-trackers.sh
+            [ -f "$script" ] || { echo "::error::$script is not in this checkout — the job cannot add trackers without it"; exit 1; }
+            link=$(bash "$script" "$TORRENT" 2>meta/trackers.note)
+            [ -s meta/trackers.note ] && cat meta/trackers.note
+            printf -- '- %s\n' "$(sed -e 's/^trackers: //' meta/trackers.note)" >> "$GITHUB_STEP_SUMMARY"
             aria2c --dir=meta --bt-metadata-only=true --bt-save-metadata=true \
               --enable-dht=true --bt-stop-timeout=$((STALL * 60)) \
               --dht-entry-point=router.bittorrent.com:6881 \
@@ -310,12 +317,14 @@ jobs:
           set -euo pipefail
           mkdir -p meta dl
           if [ "${TORRENT#magnet:}" != "$TORRENT" ]; then
-            # The script's own stderr goes both ways: into the log, where a
-            # failure is readable, and into the note, where the reason it added
-            # nothing is readable on the run page. Swallowing it into the file
-            # alone is how a 127 arrived with nothing printed beside it.
-            link=$(bash .github/scripts/magnet-trackers.sh "$TORRENT" 2> >(tee meta/trackers.note >&2))
-            printf -- '- trackers: %s\n' "$(sed -e 's/^trackers: //' meta/trackers.note)" >> "$GITHUB_STEP_SUMMARY"
+            # The script's stderr goes to a note and then to the log, in that
+            # order: a bare `2>` swallowed bash's own "No such file" along with
+            # everything else, and the job reported 127 with nothing beside it.
+            script=.github/scripts/magnet-trackers.sh
+            [ -f "$script" ] || { echo "::error::$script is not in this checkout — the job cannot add trackers without it"; exit 1; }
+            link=$(bash "$script" "$TORRENT" 2>meta/trackers.note)
+            [ -s meta/trackers.note ] && cat meta/trackers.note
+            printf -- '- %s\n' "$(sed -e 's/^trackers: //' meta/trackers.note)" >> "$GITHUB_STEP_SUMMARY"
             aria2c --dir=meta --bt-metadata-only=true --bt-save-metadata=true \
               --enable-dht=true --bt-stop-timeout=$((STALL * 60)) \
               --dht-entry-point=router.bittorrent.com:6881 \
