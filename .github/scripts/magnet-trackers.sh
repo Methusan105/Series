@@ -26,12 +26,20 @@ case $link in
 esac
 
 case $link in
-  *\&tr=* | *\?tr=*) printf '%s' "$link"; exit 0 ;;
+  *\&tr=* | *\?tr=*)
+    # Nothing is added: the trackers travelled with the magnet, and rewriting a
+    # link that already has them is how a working announce URL gets mangled.
+    printf 'trackers: came with the magnet, none added\n' >&2
+    printf '%s' "$link"
+    exit 0
+    ;;
 esac
 
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 
+added=0
 list=
+source="the file"
 if [ -n "${TRACKERS:-}" ]; then
   case $TRACKERS in
     http://* | https://*)
@@ -40,6 +48,7 @@ if [ -n "${TRACKERS:-}" ]; then
       ;;
     *) list=$TRACKERS ;;
   esac
+  source="your list"
 else
   list=$(cat "$here/trackers.txt")
 fi
@@ -60,6 +69,8 @@ while IFS= read -r tracker; do
     *\?*) link="$link&tr=$encoded" ;;
     *) link="$link?tr=$encoded" ;;
   esac
+  added=$((added + 1))
 done <<<"$(printf '%s' "$list" | tr ',;' '\n')"
 
+printf 'trackers: %d appended from %s\n' "$added" "$source" >&2
 printf '%s' "$link"
