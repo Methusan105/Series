@@ -395,8 +395,12 @@ jobs:
           # whose episodes are too big arrives slightly smaller instead of not at
           # all, which is the difference between a season and an error.
           CAP=$((2 * 1024 * 1024 * 1024))
+          # 99.5% of the cap is the target the encoder is pointed at, and the
+          # converter stops at 99% of that in its second pass: on a 2 GiB limit
+          # the file lands around 2.11 GB, which is as near the ceiling as an
+          # encode can be asked to sit without touching it.
           bash .github/scripts/aac-mp4.sh "$source_file" "build/$OUT" "${opts[@]}" \
-            --max-bytes "$((CAP * 98 / 100))"
+            --max-bytes "$((CAP * 995 / 1000))"
           size=$(stat -c%s "build/$OUT")
           if [ "$size" -ge "$CAP" ]; then
             echo "::error::$OUT is $((size / 1024 / 1024)) MiB even after re-encoding, over GitHub's 2 GiB limit"
