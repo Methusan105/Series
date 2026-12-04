@@ -328,10 +328,17 @@ jobs:
           [ -n "$source_file" ] || { echo "::error::the download holds no video file"; exit 1; }
           opts=(--keep "$KEEP")
           [ -n "$DROP" ] && opts+=(--drop "$DROP")
-          bash .github/scripts/aac-mp4.sh "$source_file" "build/$OUT" "${opts[@]}"
+          # GitHub refuses a release asset at 2 GiB, so the converter is given the
+          # cap and a little air: it copies the video while the file fits and
+          # re-encodes it at a bitrate computed to fit when it does not. A pack
+          # whose episodes are too big arrives slightly smaller instead of not at
+          # all, which is the difference between a season and an error.
+          CAP=$((2 * 1024 * 1024 * 1024))
+          bash .github/scripts/aac-mp4.sh "$source_file" "build/$OUT" "${opts[@]}" \
+            --max-bytes "$((CAP * 98 / 100))"
           size=$(stat -c%s "build/$OUT")
-          if [ "$size" -ge $((2 * 1024 * 1024 * 1024)) ]; then
-            echo "::error::$OUT is $((size / 1024 / 1024)) MiB, over GitHub's 2 GiB release asset limit"
+          if [ "$size" -ge "$CAP" ]; then
+            echo "::error::$OUT is $((size / 1024 / 1024)) MiB even after re-encoding, over GitHub's 2 GiB limit"
             exit 1
           fi
           gh release upload "$TAG" "build/$OUT" --repo "$REPO" --clobber
