@@ -112,7 +112,11 @@ jobs:
           if [ "${TORRENT#magnet:}" != "$TORRENT" ]; then
             # A magnet carries no file list, so the metadata has to come from a
             # peer first. This is the step that fails when nothing can reach one.
-            link=$(bash .github/scripts/magnet-trackers.sh "$TORRENT")
+            link=$(bash .github/scripts/magnet-trackers.sh "$TORRENT" 2>meta/trackers.note)
+            # Where the trackers came from, on the run's own page: a magnet that
+            # already carried them says so, and one that did not says how many
+            # were added and from which list.
+            printf -- '- %s\n' "$(cat meta/trackers.note)" >> "$GITHUB_STEP_SUMMARY"
             aria2c --dir=meta --bt-metadata-only=true --bt-save-metadata=true \
               --enable-dht=true --bt-stop-timeout=$((STALL * 60)) \
               --dht-entry-point=router.bittorrent.com:6881 \
@@ -305,7 +309,11 @@ jobs:
           set -euo pipefail
           mkdir -p meta dl
           if [ "${TORRENT#magnet:}" != "$TORRENT" ]; then
-            link=$(bash .github/scripts/magnet-trackers.sh "$TORRENT")
+            link=$(bash .github/scripts/magnet-trackers.sh "$TORRENT" 2>meta/trackers.note)
+            # Where the trackers came from, on the run's own page: a magnet that
+            # already carried them says so, and one that did not says how many
+            # were added and from which list.
+            printf -- '- %s\n' "$(cat meta/trackers.note)" >> "$GITHUB_STEP_SUMMARY"
             aria2c --dir=meta --bt-metadata-only=true --bt-save-metadata=true \
               --enable-dht=true --bt-stop-timeout=$((STALL * 60)) \
               --dht-entry-point=router.bittorrent.com:6881 \
