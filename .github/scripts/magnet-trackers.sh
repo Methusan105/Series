@@ -53,24 +53,39 @@ else
   list=$(cat "$here/trackers.txt")
 fi
 
-# Commas, semicolons and whitespace are all separators: a list pasted from a
-# client, a gist or a text box arrives in whichever of them it was written in.
-while IFS= read -r tracker; do
-  tracker=${tracker%%#*}
-  tracker=${tracker//$'\r'/}
-  tracker=$(printf '%s' "$tracker" | tr -d '[:space:]')
-  case $tracker in ,* | \;*) tracker=${tracker#?} ;; esac
-  [ -n "$tracker" ] || continue
-  case $tracker in \#*) continue ;; esac
-  # The announce URL is a value inside the magnet, so it has to go in encoded or
-  # the `:` and `/` will be read as part of the query's own syntax.
-  encoded=$(printf '%s' "$tracker" | jq -sRr @uri)
-  case $link in
-    *\?*) link="$link&tr=$encoded" ;;
-    *) link="$link?tr=$encoded" ;;
-  esac
-  added=$((added + 1))
-done <<<"$(printf '%s' "$list" | tr ',;' '\n')"
+encode() {
+  if command -v jq >/dev/null 2>&1; then
+    printf '%s' "$1" | jq -sRr @uri
+  elif command -v python3 >/dev/null 2>&1; then
+    printf '%s' "$1" | python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.stdin.read(), safe=""))'
+  else
+    # Nothing here can encode, and a half-encoded announce URL is worse than a
+    # refusal: say which tool is missing instead of shipping a broken magnet.
+    printf 'error: neither jq nor python3 is here to encode %s\n' "$1" >&2
+    exit 1
+  fi
+}
+# Commas, semicolons and whitespace are all separators, but a comment has to die
+# first: a `#` line that happens to contain a comma splits into a fragment that
+# no longer starts with `#`, and prose about trackers then goes looking for a
+# peer. So the file or list is read line by line, each line is cut at its `#`,
+# and only what survives is split on the separators.
+while IFS= read -r line; do
+  line=${line%%#*}
+  line=${line//$'\r'/}
+  while IFS= read -r tracker; do
+    tracker=$(printf '%s' "$tracker" | tr -d '[:space:]')
+    [ -n "$tracker" ] || continue
+    # The announce URL is a value inside the magnet, so it has to go in encoded or
+    # the `:` and `/` will be read as part of the query's own syntax.
+    encoded=$(encode "$tracker")
+    case $link in
+      *\?*) link="$link&tr=$encoded" ;;
+      *) link="$link?tr=$encoded" ;;
+    esac
+    added=$((added + 1))
+  done <<<"$(printf '%s' "$line" | tr ',;' '\n')"
+done <<<"$list"
 
 printf 'trackers: %d appended from %s\n' "$added" "$source" >&2
 printf '%s' "$link"
