@@ -2,7 +2,7 @@
 # Remux a video into an MP4 that carries AAC audio, without re-encoding video.
 #
 #   ./aac-mp4.sh <input> <output> [--keep <spec>] [--drop <spec>] [--dry-run]
-#                [--skip-when-done]
+#                [--skip-when-done] [--max-bytes <n>]
 #
 # --dry-run prints the same per-track report and stops before ffmpeg runs, so
 # the tracks can be listed and chosen from before anything is converted.
@@ -30,6 +30,14 @@
 # track is an error rather than a silent no-op. Surviving tracks keep their
 # input order, language tag and default flag, so one dub stays the default.
 #
+# --max-bytes caps the output. The video is copied while it fits, because a
+# remux loses nothing and takes seconds; only when the result is over the cap is
+# the video re-encoded, at a bitrate computed from the file's own length and the
+# room the audio leaves. That is a real re-encode of every frame — slower, and it
+# costs some quality — but a file that cannot be uploaded is worth less than one
+# that can. Ten-bit sources come out as 8-bit H.264 on that path, because
+# mainline x264 is 8-bit and the cap is the reason the path exists at all.
+#
 # MP4 has no per-track title field, so track titles cannot come across; the
 # report says which track held what. Subtitles and font attachments are dropped:
 # MP4 cannot carry PGS or SSA, and keeping only the ones it could would silently
@@ -47,12 +55,14 @@ keep=all
 drop=
 dry_run=0
 skip_when_done=0
+max_bytes=0
 while [ "$#" -gt 0 ]; do
   case $1 in
     --keep) keep=${2:-} && shift 2 ;;
     --drop) drop=${2:-} && shift 2 ;;
     --dry-run) dry_run=1 && shift ;;
     --skip-when-done) skip_when_done=1 && shift ;;
+    --max-bytes) max_bytes=${2:-0} && shift 2 ;;
     *) die "unknown option: $1" ;;
   esac
 done
@@ -167,10 +177,11 @@ in_drop() { local token; for token in "${drop_tokens[@]}"; do matches "$token" "
 
 printf 'video: %s (copied)\n' "$video_codec"
 
-declare -a args=(-nostdin -hide_banner -loglevel warning -y -i "$in" -map 0:V:0 -c:v copy)
+declare -a args=(-nostdin -hide_banner -loglevel warning -y -i "$in" -map 0:V:0)
+declare -a video_args=(-c:v copy)
 if [ "$video_codec" = hevc ]; then
   # Matroska tags HEVC as hev1, which QuickTime and Safari refuse in MP4.
-  args+=(-tag:v hvc1)
+  video_args+=(-tag:v hvc1)
 fi
 
 declare -a per_stream=()
@@ -239,18 +250,81 @@ if [ "$dry_run" = 1 ]; then
   exit 0
 fi
 
-ffmpeg "${args[@]}" "${per_stream[@]}" \
-  -map_metadata 0 -map_chapters 0 -movflags +faststart "$out"
-[ -s "$out" ] || die "ffmpeg produced no output for $in"
+render() {
+  local target=$1
+  shift
+  ffmpeg "${args[@]}" "$@" "${per_stream[@]}" \
+    -map_metadata 0 -map_chapters 0 -movflags +faststart -- "$target"
+  [ -s "$target" ] || die "ffmpeg produced no output for $in"
+}
 
-after=$(ffprobe -v error -show_streams -of json -- "$out")
+render "$out" "${video_args[@]}"
+how="copied $video_codec"
+size=$(stat -c%s -- "$out")
+
+# Over the cap, the video is re-encoded to fit it. The budget is the cap minus
+# what the kept audio is already spending, spread across the file's own length; a
+# bit is left for the container. Two attempts, the second at 85% of the first,
+# because an encoder lands near its target and not on it.
+if [ "$max_bytes" -gt 0 ] && [ "$size" -ge "$max_bytes" ]; then
+  # Seconds, without the decimal: the budget is arithmetic below, and ffprobe
+  # answers 10.023000.
+  seconds=$(jq -r '.format.duration // "0"' <<<"$probe")
+  seconds=${seconds%%.*}
+  case $seconds in
+    '' | *[!0-9]*) die "$in has no readable duration, so a bitrate that fits $max_bytes bytes cannot be computed" ;;
+  esac
+  [ "$seconds" -gt 0 ] ||
+    die "$in has no readable duration, so a bitrate that fits $max_bytes bytes cannot be computed"
+  # What the audio is already spending, so it comes out of the video's budget and
+  # not out of the cap. Every audio stream in the source is counted rather than
+  # only the kept ones: that reserves a little too much, which lands the file
+  # under the cap rather than over it.
+  audio_bps=$(jq -r '[.streams[] | select(.codec_type == "audio") | (.bit_rate // "0") | tonumber] | add // 0' <<<"$probe")
+  [ "${audio_bps:-0}" -gt 0 ] || audio_bps=$((tracks * 160000))
+
+  vb=$(( (max_bytes * 8 * 99 / 100 - audio_bps * seconds) / seconds / 1000 ))
+  [ "$vb" -ge 150 ] || die "$in cannot fit in $max_bytes bytes without going below 150 kbps of video"
+  video_bps=$(jq -r '[.streams[] | select(.codec_type == "video")][0].bit_rate // "0"' <<<"$probe")
+  if [ "${video_bps:-0}" -gt 0 ] && [ $((vb * 1000)) -gt "$video_bps" ]; then
+    vb=$((video_bps / 1000))
+  fi
+
+  attempt=1
+  while :; do
+    printf 'over cap: %d bytes, re-encoding %s video at %d kbps (attempt %d)\n' \
+      "$size" "$video_codec" "$vb" "$attempt"
+    render "$out" -c:v libx264 -preset medium -pix_fmt yuv420p \
+      -b:v "${vb}k" -maxrate "$((vb * 3 / 2))k" -bufsize "$((vb * 2))k"
+    size=$(stat -c%s -- "$out")
+    how="re-encoded h264 at ${vb} kbps"
+    [ "$size" -lt "$max_bytes" ] && break
+    [ "$attempt" -ge 2 ] && die "$out is still $size bytes after two re-encodes, over the $max_bytes byte cap"
+    attempt=$((attempt + 1))
+    vb=$((vb * 85 / 100))
+    [ "$vb" -ge 150 ] || die "$in cannot fit in $max_bytes bytes without going below 150 kbps of video"
+  done
+fi
+
+# The format block as well as the streams: the re-encode path checks its own
+# length against the source's, and that number lives in format, not in a stream.
+after=$(ffprobe -v error -show_streams -show_format -of json -- "$out")
 out_codec=$(jq -r '[.streams[] | select(.codec_type == "video")][0].codec_name // empty' <<<"$after")
 out_audio=$(jq -r '[.streams[] | select(.codec_type == "audio") | .codec_name] | join(" ")' <<<"$after")
 non_aac=$(jq -r '[.streams[] | select(.codec_type == "audio" and .codec_name != "aac")] | length' <<<"$after")
 out_tracks=$(jq -r '[.streams[] | select(.codec_type == "audio")] | length' <<<"$after")
+out_seconds=$(jq -r '.format.duration // "0"' <<<"$after")
 
-[ "$out_codec" = "$video_codec" ] || die "video came out as $out_codec, expected $video_codec"
+# A copied stream must be the stream that went in; a re-encode is allowed to be
+# H.264, but it must still be the same picture, so the length is what is checked.
+case $how in
+  copied*) [ "$out_codec" = "$video_codec" ] || die "video came out as $out_codec, expected $video_codec" ;;
+  *) awk -v a="$seconds" -v b="$out_seconds" \
+       'BEGIN { d = a - b; if (d < 0) d = -d; exit (a > 0 && d / a > 0.01) ? 1 : 0 }' ||
+       die "the re-encode runs $out_seconds s against $seconds s in the source" ;;
+esac
 [ "$out_tracks" = "$tracks" ] || die "output has $out_tracks audio tracks, expected $tracks"
 [ "$non_aac" = 0 ] || die "output still carries non-AAC audio: $out_audio"
 
-printf 'ok: %s -> %s (%s video, %d audio: %s)\n' "$in" "$out" "$out_codec" "$tracks" "$out_audio"
+printf 'ok: %s -> %s (%s, %d audio: %s, %s bytes)\n' \
+  "$in" "$out" "$how" "$tracks" "$out_audio" "$size"
