@@ -297,24 +297,49 @@ if [ "$max_bytes" -gt 0 ] && [ "$size" -ge "$max_bytes" ]; then
     vb=$((video_bps / 1000))
   fi
 
+  # Two passes, because the ask is "as close to the cap as it will go" and a
+  # single ABR pass undershoots on easy content — which is how a file meant for
+  # 2 GiB arrived at 1.1. The first pass measures how the encoder actually spends,
+  # the second spends it, and if the result still misses the target the bitrate is
+  # corrected from what it produced rather than from what it was asked for.
+  passlog=$(mktemp -d)/x264
   attempt=1
   while :; do
-    printf 'over cap: %d bytes, re-encoding %s video at %d kbps (attempt %d)\n' \
-      "$size" "$video_codec" "$vb" "$attempt"
+    printf 'over cap: %d bytes, encoding %s video at %d kbps, pass %d (attempt %d)\n' \
+      "$size" "$video_codec" "$vb" 2 "$attempt"
+    ffmpeg "${args[@]}" -c:v libx264 -preset medium -pix_fmt yuv420p \
+      -b:v "${vb}k" -maxrate "$((vb * 3 / 2))k" -bufsize "$((vb * 2))k" \
+      -pass 1 -passlogfile "$passlog" -an -sn -f null /dev/null
     render "$out" -c:v libx264 -preset medium -pix_fmt yuv420p \
-      -b:v "${vb}k" -maxrate "$((vb * 3 / 2))k" -bufsize "$((vb * 2))k"
+      -b:v "${vb}k" -maxrate "$((vb * 3 / 2))k" -bufsize "$((vb * 2))k" \
+      -pass 2 -passlogfile "$passlog"
     size=$(stat -c%s -- "$out")
-    how="re-encoded h264 at ${vb} kbps"
-    [ "$size" -lt "$max_bytes" ] && break
-    [ "$attempt" -ge 2 ] && die "$out is still $size bytes after two re-encodes, over the $max_bytes byte cap"
+    how="re-encoded h264 at ${vb} kbps, two passes"
+
+    if [ "$size" -ge "$max_bytes" ]; then
+      if [ "$attempt" -ge 3 ]; then
+        die "$out is still $size bytes after $attempt encodes, over the $max_bytes byte cap"
+      fi
+      # Over the cap: the correction is proportional, with a little air.
+      vb=$((vb * max_bytes / size * 92 / 100))
+    elif [ "$size" -lt $((max_bytes * 92 / 100)) ]; then
+      if [ "$attempt" -ge 3 ]; then break; fi
+      # Under it by more than rounding: raise the bitrate by the ratio it missed
+      # by, stopping short of the cap rather than at it.
+      vb=$((vb * max_bytes / size * 97 / 100))
+    else
+      # Within 8% under the cap, which for a 2 GiB target is 160 MB of headroom
+      # and about as near as an encoder can be asked to land.
+      break
+    fi
+    if [ "$vb" -lt 150 ]; then
+      die "$in cannot fit in $max_bytes bytes without going below 150 kbps of video"
+    fi
     attempt=$((attempt + 1))
-    vb=$((vb * 85 / 100))
-    [ "$vb" -ge 150 ] || die "$in cannot fit in $max_bytes bytes without going below 150 kbps of video"
   done
+  rm -rf "$(dirname -- "$passlog")"
 fi
 
-# The format block as well as the streams: the re-encode path checks its own
-# length against the source's, and that number lives in format, not in a stream.
 after=$(ffprobe -v error -show_streams -show_format -of json -- "$out")
 out_codec=$(jq -r '[.streams[] | select(.codec_type == "video")][0].codec_name // empty' <<<"$after")
 out_audio=$(jq -r '[.streams[] | select(.codec_type == "audio") | .codec_name] | join(" ")' <<<"$after")
