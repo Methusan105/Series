@@ -187,9 +187,7 @@ jobs:
         env:
           REPO: ${{ github.repository }}
           TAG: ${{ inputs.release_tag }}
-          # Brackets and wildcards in a show name reach `gh release upload` as
-          # glob syntax, which is the same failure the file names had.
-          SHOW: ${{ replace(replace(replace(inputs.show_name, '[', '.'), ']', '.'), '*', '.') }}
+          SHOW: ${{ inputs.show_name }}
           FILTER: ${{ inputs.filter }}
           SKIP_EXISTING: ${{ inputs.skip_existing }}
           PROBE: ${{ inputs.list_only }}
@@ -240,8 +238,12 @@ jobs:
               [[ $stem =~ [[:space:]]-[[:space:]]([0-9]{1,3})([[:space:]]|$) ]]; then
               episode=$(printf '%02d' "$((10#${BASH_REMATCH[1]}))")
             fi
-            if [ -n "$SHOW" ] && [ -n "$season" ] && [ -n "$episode" ]; then
-              out="${SHOW}.S${season}E${episode}.mp4"
+            # A bracket or wildcard in the show name reaches the upload as glob
+            # syntax, the same failure the file names had, so it is cleaned here
+            # rather than in an expression: Actions has no replace() to do it.
+            show_safe=$(printf '%s' "${SHOW:-}" | sed -e 's/[^A-Za-z0-9 ._-]//g' -e 's/[[:space:]]\{1,\}/./g' -e 's/^\.//' -e 's/\.$//')
+            if [ -n "$show_safe" ] && [ -n "$season" ] && [ -n "$episode" ]; then
+              out="${show_safe}.S${season}E${episode}.mp4"
             else
               # No season and episode to name it by: keep what the release calls
               # it, minus everything that is not a letter, digit, dot, dash or
