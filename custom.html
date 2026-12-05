@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Play any source in the Series player." />
+  <link rel="icon" href="/Series/assets/favicon.svg" type="image/svg+xml" />
+  <title>Custom source — Series</title>
+  <link href="https://vjs.zencdn.net/8.16.1/video-js.css" rel="stylesheet" />
+  <script defer src="https://vjs.zencdn.net/8.16.1/video.min.js"></script>
+  <script defer src="/Series/Playback.js?v=2"></script>
+  <script defer src="https://cdn.sc.gl/videojs-hotkeys/latest/videojs.hotkeys.min.js"></script>
+  <link rel="stylesheet" href="/Series/assets/css/player.css?v=4" />
+  <style>
+    .source-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      width: 100%;
+      max-width: 1400px;
+      margin: 0 auto 12px;
+      padding: 0 12px;
+      box-sizing: border-box;
+    }
+    .source-bar input {
+      flex: 1 1 320px;
+      min-width: 0;
+      padding: 12px 14px;
+      border-radius: var(--radius);
+      border: 1px solid var(--glass-border);
+      background: var(--panel);
+      color: var(--text);
+      font: inherit;
+      font-size: 14px;
+    }
+    .source-bar input::placeholder { color: var(--muted); }
+    .source-bar button {
+      padding: 12px 20px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: var(--accent);
+      color: #fff;
+      font: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .source-bar button.secondary {
+      background: var(--glass);
+      border-color: var(--glass-border);
+      color: var(--text);
+    }
+    .saved {
+      width: 100%;
+      max-width: 1400px;
+      margin: 0 auto 16px;
+      padding: 0 12px;
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .saved:empty { display: none; }
+    .saved-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: var(--radius);
+      background: var(--panel);
+      border: 1px solid var(--glass-border);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .saved-item span {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--text);
+    }
+    .saved-item button {
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--glass-border);
+      background: var(--glass);
+      color: var(--text);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .status {
+      width: 100%;
+      max-width: 1400px;
+      margin: 0 auto 8px;
+      padding: 0 12px;
+      box-sizing: border-box;
+      font-size: 13px;
+      color: var(--muted);
+      min-height: 18px;
+    }
+    .status.error { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="video-container">
+    <div class="video-glow"></div>
+    <a class="back-btn" href="/Series/index.html">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+      <span>Series</span>
+    </a>
+
+    <form class="source-bar" id="sourceForm" autocomplete="off">
+      <input id="sourceUrl" type="url" inputmode="url" placeholder="Video URL — mp4 or webm, anything the browser can decode" required />
+      <input id="subtitleUrl" type="url" inputmode="url" placeholder="Subtitle URL (.vtt or .srt, optional)" />
+      <button type="submit">Play</button>
+      <button type="button" class="secondary" id="clearSaved">Forget saved</button>
+    </form>
+    <p class="status" id="status"></p>
+    <div class="saved" id="saved"></div>
+
+    <video
+      id="my-video"
+      class="video-js vjs-fluid"
+      controls
+      preload="metadata"
+      playsinline
+    >
+      <p class="vjs-no-js">
+        To view this video please enable JavaScript, and consider upgrading to a
+        web browser that
+        <a href="https://videojs.com/html5-video-support/" target="_blank">supports HTML5 video</a>
+      </p>
+    </video>
+
+    <div class="player-footer">
+      <button class="preload-btn" type="button" onclick="downloadVideo()">Download Video</button>
+    </div>
+
+    <p class="hint">Space: Play/Pause &bull; &larr; &rarr;: Seek 5s &bull; F: Fullscreen &bull; M: Mute &bull; C: Subs &bull; &uarr; &darr;: Volume &bull; R: Refresh Video</p>
+  </div>
+  <script defer src="/Series/player-app.js?v=6"></script>
+
+  <script>
+    // The player script owns video.js and publishes window.player once it has
+    // run, so everything here waits for it rather than creating a second player.
+    (function () {
+      'use strict';
+      var KEY = 'seriesCustomSources';
+      var VIDEO_TYPES = {
+        mp4: 'video/mp4',
+        m4v: 'video/mp4',
+        webm: 'video/webm',
+        ogv: 'video/ogg',
+        mkv: 'video/x-matroska',
+        m3u8: 'application/x-mpegURL',
+        mpd: 'application/dash+xml'
+      };
+
+      var form = document.getElementById('sourceForm');
+      var sourceInput = document.getElementById('sourceUrl');
+      var subtitleInput = document.getElementById('subtitleUrl');
+      var status = document.getElementById('status');
+      var savedList = document.getElementById('saved');
+      var clear = document.getElementById('clearSaved');
+
+      function typeOf(url) {
+        var clean = String(url).split('?')[0].split('#')[0];
+        var ext = clean.substring(clean.lastIndexOf('.') + 1).toLowerCase();
+        return VIDEO_TYPES[ext] || 'video/mp4';
+      }
+
+      function say(message, isError) {
+        status.textContent = message || '';
+        status.className = isError ? 'status error' : 'status';
+      }
+
+      function readSaved() {
+        try {
+          var raw = JSON.parse(localStorage.getItem(KEY) || '[]');
+          return Array.isArray(raw) ? raw : [];
+        } catch (e) {
+          return [];
+        }
+      }
+
+      function writeSaved(list) {
+        try { localStorage.setItem(KEY, JSON.stringify(list.slice(0, 20))); } catch (e) {}
+        renderSaved();
+      }
+
+      function remember(url, subtitle) {
+        var list = readSaved().filter(function (item) { return item.url !== url; });
+        list.unshift({ url: url, subtitle: subtitle || '' });
+        writeSaved(list);
+      }
+
+      function renderSaved() {
+        var list = readSaved();
+        savedList.textContent = '';
+        list.forEach(function (item) {
+          var row = document.createElement('div');
+          row.className = 'saved-item';
+          var name = document.createElement('span');
+          name.textContent = item.url.split('/').pop().split('?')[0] || item.url;
+          name.title = item.url;
+          var play = document.createElement('button');
+          play.type = 'button';
+          play.textContent = 'Play';
+          play.addEventListener('click', function () { location.search = query(item.url, item.subtitle); });
+          var forget = document.createElement('button');
+          forget.type = 'button';
+          forget.textContent = '✕';
+          forget.addEventListener('click', function () {
+            writeSaved(readSaved().filter(function (other) { return other.url !== item.url; }));
+          });
+          row.appendChild(name);
+          row.appendChild(play);
+          row.appendChild(forget);
+          savedList.appendChild(row);
+        });
+      }
+
+      function query(url, subtitle) {
+        var params = '?src=' + encodeURIComponent(url);
+        if (subtitle) params += '&sub=' + encodeURIComponent(subtitle);
+        return params;
+      }
+
+      function play(url, subtitle) {
+        var player = window.player;
+        if (!player) {
+          say('The player has not loaded yet. Give it a second and press Play again.', true);
+          return;
+        }
+        if (!/^https?:/i.test(url)) {
+          say('That is not an http(s) link, and the browser cannot play a local path from a published page.', true);
+          return;
+        }
+        remember(url, subtitle);
+        // A <source> in the element as well as the player's own src: the site's
+        // Download Video reads the first source element, and a page it cannot
+        // find one on is a page where that button does nothing.
+        var sourceEl = document.getElementById('my-video').querySelector('source');
+        if (!sourceEl) {
+          sourceEl = document.createElement('source');
+          document.getElementById('my-video').appendChild(sourceEl);
+        }
+        sourceEl.src = url;
+        sourceEl.type = typeOf(url);
+        player.src({ src: url, type: typeOf(url) });
+        player.one('loadedmetadata', function () {
+          var duration = player.duration();
+          say('Playing ' + url.split('/').pop() + (isFinite(duration) ? ' — ' + Math.round(duration / 60) + ' min' : ''));
+        });
+        player.one('error', function () {
+          var error = player.error();
+          say('This source would not play' + (error && error.code ? ' (error ' + error.code + ')' : '') +
+              '. The browser decodes mp4 and webm; an mkv or a 10-bit H.264 file usually will not.', true);
+        });
+        if (subtitle) {
+          player.addRemoteTextTrack({
+            kind: 'subtitles',
+            src: subtitle,
+            srclang: 'en',
+            label: 'English',
+            default: true
+          }, false);
+        }
+        player.play().catch(function () {
+          say('Press play once — the browser wants a tap before it starts.', false);
+        });
+      }
+
+      form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        play(sourceInput.value.trim(), subtitleInput.value.trim());
+      });
+
+      clear.addEventListener('click', function () {
+        writeSaved([]);
+        say('Saved sources forgotten. The page remembers nothing else.');
+      });
+
+      var params = new URLSearchParams(location.search);
+      var fromLink = params.get('src');
+      if (fromLink) {
+        sourceInput.value = fromLink;
+        subtitleInput.value = params.get('sub') || '';
+        var wait = setInterval(function () {
+          if (window.player) {
+            clearInterval(wait);
+            play(fromLink, params.get('sub') || '');
+          }
+        }, 150);
+      }
+
+      renderSaved();
+    })();
+  </script>
+</body>
+</html>
