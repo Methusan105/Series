@@ -213,45 +213,13 @@ jobs:
               continue
             fi
             stem=${base%.*}
-            # A release pack names its episodes however its author felt: brackets,
-            # parentheses, a season in the folder and " - 04 " in the file. Two
-            # things follow from that. The canonical name needs the season from
-            # the path when the file only carries an episode number. And whatever
-            # is left has to be safe: `gh release upload` globs its arguments, so
-            # a [Salieri] in the name is read as a character class and the upload
-            # fails with "no matches found" on a file that is right there.
-            season=""
-            episode=""
-            if [[ $stem =~ [Ss]([0-9]{1,2})[Ee]([0-9]{1,2}) ]]; then
-              season=$(printf '%02d' "$((10#${BASH_REMATCH[1]}))")
-              episode=$(printf '%02d' "$((10#${BASH_REMATCH[2]}))")
-            elif [[ $base =~ [Ss](eason)?[[:space:]_.-]?([0-9]{1,2}) ]] &&
-              [[ $stem =~ [[:space:]]-[[:space:]]([0-9]{1,3})([[:space:]]|$) ]]; then
-              # "Demon Slayer S5 - Kimetsu… - 04 (1080P)" is the shape: the
-              # season lives in one place and the episode in another, and the
-              # episode is the number that stands alone after a dash — not the 5
-              # in S5, and not the 1080 in the quality tag.
-              season=$(printf '%02d' "$((10#${BASH_REMATCH[2]}))")
-              episode=""
-            fi
-            if [ -n "$season" ] && [ -z "$episode" ] &&
-              [[ $stem =~ [[:space:]]-[[:space:]]([0-9]{1,3})([[:space:]]|$) ]]; then
-              episode=$(printf '%02d' "$((10#${BASH_REMATCH[1]}))")
-            fi
-            # A bracket or wildcard in the show name reaches the upload as glob
-            # syntax, the same failure the file names had, so it is cleaned here
-            # rather than in an expression: Actions has no replace() to do it.
-            show_safe=$(printf '%s' "${SHOW:-}" | sed -e 's/[^A-Za-z0-9 ._-]//g' -e 's/[[:space:]]\{1,\}/./g' -e 's/^\.//' -e 's/\.$//')
-            if [ -n "$show_safe" ] && [ -n "$season" ] && [ -n "$episode" ]; then
-              out="${show_safe}.S${season}E${episode}.mp4"
-            else
-              # No season and episode to name it by: keep what the release calls
-              # it, minus everything that is not a letter, digit, dot, dash or
-              # underscore, and without runs of separators.
-              out=$(printf '%s' "$stem" \
-                | sed -e 's/[^A-Za-z0-9._-]\+/./g' -e 's/[.-]\{2,\}/./g' \
-                      -e 's/^\.//' -e 's/\.$//').mp4
-            fi
+            # The naming rules live in a script so they can be run, not only
+            # reviewed: `gh release upload` globs its arguments and a pack's own
+            # "[Salieri] … (1080P)" is read as a pattern, and the season and
+            # episode decide whether the name is the canonical one the site
+            # addresses episodes by. Reading them here took two rounds of the
+            # wrong fix; in a script the answering test is one command.
+            out=$(bash .github/scripts/asset-name.sh "$base" "${SHOW:-}")
             # Two files for one episode (an MKV beside an MP4, a second copy) must
             # not race for the same asset name, so the bigger one wins outright.
             if [ -n "${pick_index[$out]:-}" ] && [ "${bytes:-0}" -le "${pick_size[$out]}" ]; then
