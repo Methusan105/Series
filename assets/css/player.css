@@ -266,6 +266,14 @@ body{padding-bottom:env(safe-area-inset-bottom);padding-left:env(safe-area-inset
   .back-btn{top:calc(6px + env(safe-area-inset-top,0px));left:calc(6px + env(safe-area-inset-left,0px));}
 }
 
+/* What the player does with your place, said in the page rather than in a
+   dialog nobody opens. Muted, because it is a fact rather than an instruction. */
+.save-note{
+  margin:16px 0 0;padding:0 12px;
+  font-size:13px;line-height:1.5;color:var(--muted);text-align:center;
+}
+.save-note a{color:var(--text);}
+
 /* A source that will not play: say so, keep the position visible. */
 .source-error{
   position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:11;
