@@ -41,6 +41,18 @@ jobs:
           # files, which have no business being served.
           rsync -a --exclude '.git' --exclude '.github' --exclude 'android' --exclude '_site' ./ _site/
           du -sh _site
+      - name: Stamp every local asset URL with this commit
+        run: |
+          set -euo pipefail
+          # Pages serves the site with a ten-minute cache and gives a project no
+          # way to set its own headers, so a browser can only be asked for a file
+          # that changed by being asked for it under a name that changed. Doing
+          # that by hand meant remembering to bump ?v= in two thousand pages, and
+          # forgetting cost a round of "it still looks the same".
+          #
+          # The stamp is this commit, applied to the staged copy only: what is in
+          # the repository keeps whatever it says, and every deploy is a new name.
+          python3 .github/scripts/stamp-assets.py _site
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
