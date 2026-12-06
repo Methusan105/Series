@@ -9,7 +9,7 @@
   --muted:#a5a5a5;
   --radius:16px;
   /* Room the player leaves below itself for footer, hint and padding. */
-  --player-chrome:168px;
+  --player-chrome:232px;
   --player-max-w:1400px;
 }
 html,body{
@@ -182,7 +182,7 @@ body{padding-bottom:env(safe-area-inset-bottom);padding-left:env(safe-area-inset
   .player-footer{margin-top:8px}
   /* Keyboard hints are noise on a phone held sideways, and the row costs
      exactly the height the player needs there. */
-  .hint{display:none}
+  .hint,.save-note{display:none}
 }
 @media(prefers-reduced-motion:reduce){.vjs-big-play-button,.next-episode{transition:none}}
 .device-tv{
@@ -199,6 +199,8 @@ body{padding-bottom:env(safe-area-inset-bottom);padding-left:env(safe-area-inset
 }
 @media(max-width:768px){
   html,body{overflow-x:hidden}
+  .save-note{margin-top:12px;font-size:12px;line-height:1.45}
+  .hint{margin-top:8px}
   .video-container{padding:10px 6px}
   .vjs-control-bar{padding:0 4px}
   .vjs-volume-panel,.vjs-playback-rate{display:none}
