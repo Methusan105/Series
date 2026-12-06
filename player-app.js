@@ -163,6 +163,14 @@
       // Never let a slow progress read block dead-source recovery forever.
       setTimeout(markProgressReady, 3000);
       setInterval(saveProgress, saveInterval);
+      // A page can also end without pausing — the tab closed, the phone locked, the
+      // app switched away from. Save there too, or the note in the page overstates
+      // what the player does.
+      window.addEventListener('pagehide', saveProgress);
+      window.addEventListener('beforeunload', saveProgress);
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'hidden') saveProgress();
+      });
 
       // A dead/unreachable source makes the browser fire an error; cover the
       // network (2), decode (3) and unsupported-source (4) cases.
@@ -352,6 +360,25 @@
      a.click();
      document.body.removeChild(a);
     }
+
+  // What happens to your place is written into the page by this script rather
+  // than into two thousand pages by hand, the same way the Refresh button is.
+  (function addSaveNote() {
+    function insert() {
+      var hint = document.querySelector('.video-container .hint');
+      if (!hint || document.getElementById('save-note')) return;
+      var note = document.createElement('p');
+      note.id = 'save-note';
+      note.className = 'save-note';
+      note.textContent = 'Your place is saved when you pause and every 2 minutes while you watch \u2014 to your account, or to this browser if you are signed out.';
+      hint.insertAdjacentElement('beforebegin', note);
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', insert);
+    } else {
+      insert();
+    }
+  })();
 
   // The footer is written into every page by hand, so the button lives here
   // instead of being duplicated two thousand times.
