@@ -111,6 +111,25 @@ jobs:
           key: aria2-dht-${{ runner.os }}-${{ github.run_id }}
           restore-keys: aria2-dht-${{ runner.os }}-
 
+      # One runner makes the release, before the matrix fans out. Every episode
+      # runner used to do this, and two of them checking at the same moment made
+      # GitHub hold two release records on one tag: the releases page showed the
+      # season twice and `gh release view` could answer with either.
+      - name: Make or name the release
+        if: inputs.list_only != true
+        env:
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.release_tag }}
+          TITLE: ${{ inputs.release_title }}
+          GH_TOKEN: ${{ secrets.TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$REPO" --title "${TITLE:-$TAG}" --target main
+          elif [ -n "$TITLE" ] && [ "$(gh release view "$TAG" --repo "$REPO" --json name --jq '.name')" != "$TITLE" ]; then
+            gh release edit "$TAG" --repo "$REPO" --title "$TITLE"
+          fi
+
       - name: Resolve the torrent's file list
         env:
           TORRENT: ${{ inputs.torrent }}
@@ -302,15 +321,12 @@ jobs:
             sudo apt-get install -y -qq "${need[@]}"
           fi
 
-      - name: Make or name the release
-        env:
-          TITLE: ${{ inputs.release_title }}
+      - name: Check the release is there
         run: |
           set -euo pipefail
           if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$REPO" --title "${TITLE:-$TAG}" --target main
-          elif [ -n "$TITLE" ] && [ "$(gh release view "$TAG" --repo "$REPO" --json name --jq '.name')" != "$TITLE" ]; then
-            gh release edit "$TAG" --repo "$REPO" --title "$TITLE"
+            echo "::error::release $TAG is missing; the plan job creates it, so this run is out of order"
+            exit 1
           fi
 
       - name: Keep the DHT routing table between runs
