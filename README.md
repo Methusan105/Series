@@ -87,12 +87,15 @@ downloads one episode per matrix job with `--select-file`, remuxes it to MP4 wit
 ```bash
 gh workflow run torrent-ingest.yml --ref main \
   -f release_tag=SN6 \
+  -f release_title="Supernatural S06" \
   -f torrent="magnet:?xt=urn:btih:..." \
   -f show_name=Supernatural \
   -f filter='S06E[0-9]{2}' \
   -f max_parallel=4 -f skip_existing=true -f keep_audio=eng
 ```
 
+- `release_title` is the name shown on the release page; leave it empty and the
+  title is the tag. It also retitles a release that already exists.
 - `filter` is a regex over the torrent's file names; it is what keeps featurettes
   out of the release.
 - `keep_audio` picks the audio track by language or index (`all` keeps every
