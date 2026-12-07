@@ -20,6 +20,11 @@ on:
         description: "Release to fill (e.g. SN4); created when it does not exist"
         required: true
         type: string
+      release_title:
+        description: "Title shown on the release (e.g. Supernatural S04); empty uses the tag"
+        required: false
+        default: ""
+        type: string
       torrent:
         description: "Magnet link, or http(s) URL of a .torrent file"
         required: true
@@ -297,11 +302,16 @@ jobs:
             sudo apt-get install -y -qq "${need[@]}"
           fi
 
-      - name: Make the release when it does not exist
+      - name: Make or name the release
+        env:
+          TITLE: ${{ inputs.release_title }}
         run: |
           set -euo pipefail
-          gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 || \
-            gh release create "$TAG" --repo "$REPO" --title "$TAG" --target main
+          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$REPO" --title "${TITLE:-$TAG}" --target main
+          elif [ -n "$TITLE" ] && [ "$(gh release view "$TAG" --repo "$REPO" --json name --jq '.name')" != "$TITLE" ]; then
+            gh release edit "$TAG" --repo "$REPO" --title "$TITLE"
+          fi
 
       - name: Keep the DHT routing table between runs
         uses: actions/cache@v4
