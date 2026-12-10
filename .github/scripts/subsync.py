@@ -453,6 +453,39 @@ def run_past_media(cues: list[Cue], slope: float, offset: float, duration: float
     return beyond / max(1, len(cues))
 
 
+def collapsed_share(cues: list[Cue], slope: float, offset: float) -> float:
+    """Share of cues the fit would leave too short to read."""
+    squeezed = sum(
+        1 for cue in cues
+        if max(cue.start + 0.2, slope * cue.end + offset) - max(0.0, slope * cue.start + offset) < 0.1
+    )
+    return squeezed / max(1, len(cues))
+
+
+def plausible(cues: list[Cue], slope: float, offset: float, duration: float | None,
+              residual: float | None = None, inliers: int = 0) -> str | None:
+    """Why this fit should not be written, or None when it holds up.
+
+    A season pack from one release needs seconds of correction, not minutes: the
+    two files describe the same cut. A shift of minutes means the matcher locked
+    onto repeated dialogue somewhere else in the episode, which is how six S03
+    files ended up 7 to 11 minutes late and running past the end of their video.
+    """
+    overrun = run_past_media(cues, slope, offset, duration)
+    if overrun > 0.02:
+        return (f"{overrun:.0%} of cues would land past the end of the audio, so the video looks "
+                "truncated or from a different cut; the subtitles were left untouched")
+    collapsed = collapsed_share(cues, slope, offset)
+    if collapsed > 0.05:
+        return (f"{collapsed:.0%} of cues would end up shorter than a tenth of a second; the fit "
+                "collapsed the file, so it was left untouched")
+    exact = residual is not None and residual <= 0.25 and inliers >= 20
+    if abs(offset) > 120.0 and not exact:
+        return (f"the only fit found moves the whole file {offset:+.1f}s, too far to be the same cut "
+                "and not backed by an exact text match; the subtitles were left untouched")
+    return None
+
+
 # --------------------------------------------------------------------------- #
 # Building a VTT from a transcript
 # --------------------------------------------------------------------------- #
@@ -722,10 +755,9 @@ def main() -> int:
             if refined_score > mask.score([Cue(c.start + offset, c.end + offset) for c in scaled]):
                 offset = refined
 
-            overrun = run_past_media(existing_cues, slope, offset, duration)
-            if overrun > 0.02:
-                report["note"] = (f"{overrun:.0%} of cues land past the end of the audio, so the video looks "
-                                  "truncated or from a different cut; the subtitles were left untouched")
+            refusal = plausible(existing_cues, slope, offset, duration, residual, inliers)
+            if refusal:
+                report["note"] = refusal
                 return finish(report, args)
 
             score_after = mask.score([Cue(c.start * slope + offset, c.end * slope + offset) for c in existing_cues])
@@ -739,6 +771,10 @@ def main() -> int:
             slope, offset, score = speech_align(existing_cues, mask)
             print(f"speech-windows: offset {offset:+.2f}s, drift {(slope - 1) * 100:+.2f}%, "
                   f"speech agreement {score:+.2f}", flush=True)
+            refusal = plausible(existing_cues, slope, offset, duration)
+            if refusal:
+                report["note"] = refusal
+                return finish(report, args)
             if score > score_before + 0.005:
                 candidates.append((score, slope, offset, "speech-windows"))
 
