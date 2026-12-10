@@ -150,15 +150,30 @@ jobs:
 
       - name: Install ffmpeg
         run: |
+          set -euo pipefail
           if ! command -v ffmpeg >/dev/null 2>&1; then
             for attempt in 1 2 3; do
-              if sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; then
+              sudo apt-get update -qq || true
+              if sudo apt-get install -y -qq ffmpeg; then
                 break
               fi
               echo "apt attempt $attempt failed, retrying"
               sleep $((attempt * 10))
             done
           fi
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            # A runner whose apt lists say "Unable to locate package ffmpeg" used
+            # to carry on and leave the extract step with exit 127, which reads
+            # like a broken script rather than a missing binary. Take a static
+            # build, then refuse to continue if even that does not arrive.
+            echo "apt has no ffmpeg here; taking the static build"
+            curl -fsSL --retry 3 -o /tmp/ffmpeg.tar.xz \
+              https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz
+            tar -xJf /tmp/ffmpeg.tar.xz -C /tmp
+            dir=$(find /tmp -maxdepth 1 -type d -name 'ffmpeg-*-static' | head -n 1)
+            sudo install -m 0755 "$dir/ffmpeg" "$dir/ffprobe" /usr/local/bin/
+          fi
+          command -v ffmpeg >/dev/null || { echo "::error::ffmpeg is not installed"; exit 1; }
           ffmpeg -version | head -n 1
           ffprobe -version | head -n 1
 
