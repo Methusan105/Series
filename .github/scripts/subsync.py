@@ -344,24 +344,49 @@ def least_squares(pairs: list[tuple[float, float]]) -> tuple[float, float]:
 
 
 def robust_fit(anchors: list[tuple[float, float, float]], max_drift: float) -> tuple[float, float, int, float]:
-    """Return (slope, intercept, inliers, mean residual seconds)."""
+    """Return (slope, intercept, inliers, mean residual seconds).
+
+    The speed is swept before it is fitted. A season pack and the video it was
+    matched against can disagree on running speed as well as on where they start,
+    and a plain median of the offsets hides that: the first lines land close
+    enough to look right while the last ones are more than a minute out. Sweeping
+    costs a few hundred thousand comparisons and finds the speed that actually
+    locks the file to the audio; least squares then refines it on that set.
+    """
     pairs = [(old, new) for old, new, _w in anchors]
-    slope, intercept = 1.0, statistics.median(new - old for old, new in pairs)
-    keep = pairs
-    inliers = 0
-    for _ in range(6):
-        residuals = [new - (slope * old + intercept) for old, new in pairs]
-        centre = statistics.median(residuals)
-        spread = statistics.median(abs(r - centre) for r in residuals) or 0.001
-        limit = max(0.30, 4.0 * spread)
-        subset = [pair for pair, res in zip(pairs, residuals) if abs(res - centre) <= limit]
-        if len(subset) < 6 or len(subset) < 0.4 * len(pairs):
+    if not pairs:
+        return 1.0, 0.0, 0, 0.0
+
+    limit = min(0.05, max(0.002, max_drift))
+
+    def agree(slope: float) -> tuple[float, list[tuple[float, float]]]:
+        diffs = [new - slope * old for old, new in pairs]
+        offset = statistics.median(diffs)
+        keep = [(old, new) for (old, new), diff in zip(pairs, diffs) if abs(diff - offset) <= 0.60]
+        return offset, keep
+
+    best_slope = 1.0
+    best_offset = statistics.median(new - old for old, new in pairs)
+    best_keep = pairs
+    step = 0.0005
+    for index in range(-int(round(limit / step)), int(round(limit / step)) + 1):
+        slope = 1.0 + index * step
+        offset, keep = agree(slope)
+        if len(keep) > len(best_keep) or (
+            len(keep) == len(best_keep) and abs(slope - 1.0) < abs(best_slope - 1.0)
+        ):
+            best_slope, best_offset, best_keep = slope, offset, keep
+
+    slope, intercept, keep = best_slope, best_offset, best_keep
+    for _ in range(4):
+        if len(keep) < 6:
             break
-        slope, intercept = least_squares(subset)
-        slope = min(1.0 + max_drift, max(1.0 - max_drift, slope))
-        keep, inliers = subset, len(subset)
+        slope, intercept = least_squares(keep)
+        slope = min(1.0 + limit, max(1.0 - limit, slope))
+        offset, keep = agree(slope)
+        intercept = offset
     residuals = [new - (slope * old + intercept) for old, new in keep]
-    return slope, intercept, inliers, statistics.mean(abs(r) for r in residuals) if residuals else 0.0
+    return slope, intercept, len(keep), (statistics.mean(abs(r) for r in residuals) if residuals else 0.0)
 
 
 class SpeechMask:
