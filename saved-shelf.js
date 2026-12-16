@@ -261,7 +261,7 @@
     injectStyle();
     // Player pages: a button in the footer, beside Refresh Video.
     var footer = document.querySelector('.player-footer');
-    if (footer) { addButton(footer, 'shelf-btn', 'Saved'); return; }
+    if (footer) { addButton(footer, 'shelf-btn', 'See what\u2019s saved'); return; }
     // Catalogue: a button under the progress panel's own controls. The page's
     // older "Show what's saved" list only counted positions and could not open
     // them, so the shelf takes its place rather than sitting beside it.
