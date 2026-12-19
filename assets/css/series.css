@@ -289,3 +289,9 @@ body::before{
 .saved-list li{display:flex;justify-content:space-between;gap:12px;font-size:0.88rem;color:var(--text);}
 .saved-list .saved-where{color:var(--muted);}
 .saved-list .saved-empty{color:var(--muted);}
+
+/* The filter hides cards by setting the `hidden` attribute, and a rule that
+   gives an element a display of its own (.season-card{display:flex}) outranks
+   the browser's [hidden] default — so the search looked like it did nothing.
+   Hidden should mean hidden, whatever display the element would otherwise have. */
+[hidden]{display:none !important;}
