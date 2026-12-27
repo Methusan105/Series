@@ -120,6 +120,22 @@
       renderProgress();
     }
 
+    // A TV remote has no V key, so on a TV the badge gets a button of its own.
+    // Everywhere else it stays a shortcut only, which keeps the footer short.
+    function addProgressButton() {
+      if (!document.documentElement.classList.contains('device-tv')) return;
+      var footer = document.querySelector('.player-footer');
+      if (!footer || document.getElementById('progress-btn')) return;
+      var button = document.createElement('button');
+      button.id = 'progress-btn';
+      button.type = 'button';
+      button.className = 'progress-btn';
+      button.textContent = 'Watch Progress';
+      button.addEventListener('click', toggleProgress);
+      footer.appendChild(button);
+    }
+    addProgressButton();
+
     function renderProgress() {
       if (!progressBadge) return;
       var pos = video.currentTime || 0;

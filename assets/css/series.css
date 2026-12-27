@@ -295,3 +295,13 @@ body::before{
    the browser's [hidden] default — so the search looked like it did nothing.
    Hidden should mean hidden, whatever display the element would otherwise have. */
 [hidden]{display:none !important;}
+
+/* ---- TV catalogue: bigger cards and an outline that says where the remote is ---- */
+.device-tv .season-card{min-height:190px;font-size:1.75rem;border-radius:16px}
+.device-tv .season-card:focus,.device-tv .season-card:focus-visible{outline:4px solid #fff;outline-offset:5px}
+.device-tv .section-heading{font-size:1.6rem}
+.device-tv .shelf-toggle,.device-tv .progress-toggle,.device-tv .progress-clear{font-size:18px;padding:14px 22px}
+.device-tv .shelf-card{width:min(1100px,100%);max-height:88vh}
+.device-tv .shelf-title a{font-size:22px}
+.device-tv .shelf-meta{font-size:17px}
+.device-tv .shelf-forget,.device-tv .shelf-close{font-size:18px;padding:12px 18px}
