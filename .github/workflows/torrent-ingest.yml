@@ -20,10 +20,11 @@ on:
         description: "Release to fill (e.g. SN4); created when it does not exist"
         required: true
         type: string
+        default: "SN7"
       release_title:
         description: "Title shown on the release (e.g. Supernatural S04); empty uses the tag"
         required: false
-        default: ""
+        default: "Supernatural S07"
         type: string
       torrent:
         description: "Magnet link, or http(s) URL of a .torrent file"
@@ -37,7 +38,7 @@ on:
       show_name:
         description: "Canonical show name for asset names (e.g. Supernatural); empty keeps the download's own name"
         required: false
-        default: ""
+        default: "Supernatural"
         type: string
       filter:
         description: "Only convert files whose name matches this regex (optional, e.g. S04E0[1-3])"
